@@ -275,7 +275,13 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	err = auth.AttemptThrottled(r, form.Email, form.Password, form.Remember, rate.PerMinute(5))
+	err = auth.AttemptThrottled(
+		r,
+		form.Email,
+		form.Password,
+		form.Remember,
+		rate.PerMinute(5),
+	)
 	if err != nil {
 		return web.Fail(err)
 	}

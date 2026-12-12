@@ -734,7 +734,9 @@ client.Get("/users/1").
 Use `AssertPropCount` to count items in a prop. For example, if the page receives a list of users, you may check its size before inspecting the first user:
 
 ```go
-client.Get("/users").AssertPropCount("users", 3).AssertProp("users.0.name", "Taylor")
+client.Get("/users").
+	AssertPropCount("users", 3).
+	AssertProp("users.0.name", "Taylor")
 ```
 
 For deferred props, flash data, partial reloads, and checking every prop with `AssertInertiaMatches`, check out the Inertia guide's section on [testing pages](inertia.md#testing-pages).

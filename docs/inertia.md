@@ -1104,7 +1104,9 @@ Prop paths support "dot" notation (`user.name` or `users.0.name`). `AssertProp` 
 To check how many items a list or object contains without comparing every value, use `AssertPropCount`. For example, after creating three posts, you may check that all three appear on the index page:
 
 ```go
-client.Get("/posts").AssertInertia("Posts/Index").AssertPropCount("posts", 3)
+client.Get("/posts").
+	AssertInertia("Posts/Index").
+	AssertPropCount("posts", 3)
 ```
 
 | Assertion | Asserts |

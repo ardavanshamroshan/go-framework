@@ -166,7 +166,14 @@ func Attempt(r *web.Request, login, password string, remember bool) error {
 // login and IP address. The limit ignores case and surrounding whitespace in
 // login. The user provider still receives the original login.
 //
-//	if err := auth.AttemptThrottled(r, form.Email, form.Password, form.Remember, rate.PerMinute(5)); err != nil {
+//	err := auth.AttemptThrottled(
+//		r,
+//		form.Email,
+//		form.Password,
+//		form.Remember,
+//		rate.PerMinute(5),
+//	)
+//	if err != nil {
 //		return web.Fail(err)
 //	}
 //
