@@ -938,6 +938,26 @@ The first `Next` or `NextWithin` claims the token for the run, like `WaitFor`, a
 <a name="inspecting-and-cancelling-runs"></a>
 ## Inspecting and cancelling runs
 
+For a dashboard, use `workflow.Runs` to read recent runs, newest first. By default, Laravel returns up to 50 matches. Set `Limit` to request more or fewer runs. For example, this handler returns the last ten failed checkouts for a tenant:
+
+```go
+func FailedCheckouts(r *web.Request) *web.Response {
+	runs, err := workflow.Runs(r, workflow.Filter{
+		Workflow:   "orders.checkout",
+		Status:     workflow.Failed,
+		Attributes: map[string]string{"tenant": "acme"},
+		Limit:      10,
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(runs)
+}
+```
+
+Each `workflow.RunSummary` includes the run's ID, workflow name, status, attributes, and timestamps. Pass its ID to `workflow.Find` when you need the details.
+
 `workflow.Find` returns a run's status, its steps, and its output or error. `workflow.RunInfo` encodes as JSON, so a handler may return it for a progress page:
 
 ```go
