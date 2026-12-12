@@ -938,7 +938,25 @@ The first `Next` or `NextWithin` claims the token for the run, like `WaitFor`, a
 <a name="inspecting-and-cancelling-runs"></a>
 ## Inspecting and cancelling runs
 
-For a dashboard, use `workflow.Runs` to read recent runs, newest first. By default, Laravel returns up to 50 matches. Set `Limit` to request more or fewer runs. For example, this handler returns the last ten failed checkouts for a tenant:
+`workflow.Find` returns a run's status, its steps, and its output or error. `workflow.RunInfo` encodes as JSON, so a handler may return it for a progress page:
+
+```go
+func Show(r *web.Request) *web.Response {
+	run, found, err := workflow.Find(r, workflow.RunID(r.PathValue("run")))
+	if err != nil {
+		return web.Fail(err)
+	}
+	if !found {
+		return web.Abort(http.StatusNotFound)
+	}
+
+	return web.JSON(run)
+}
+```
+
+A `RunInfo` has the run's `Status`, its `Steps` with their tries and times, its `Output` as JSON, its `Error`, and its `Attributes`. Its `WaitingFor` method returns the tokens the run waits for, and a wait's `StepInfo.TimedOut` tells a wait that timed out from one that a resume answered.
+
+You may use `workflow.Runs` to read all recent runs, newest first. By default, Laravel returns up to 50 matches. Set `Limit` to request more or fewer runs. For example, this handler returns the last ten failed checkouts for a tenant:
 
 ```go
 func FailedCheckouts(r *web.Request) *web.Response {
@@ -957,24 +975,6 @@ func FailedCheckouts(r *web.Request) *web.Response {
 ```
 
 Each `workflow.RunSummary` includes the run's ID, workflow name, status, attributes, and timestamps. Pass its ID to `workflow.Find` when you need the details.
-
-`workflow.Find` returns a run's status, its steps, and its output or error. `workflow.RunInfo` encodes as JSON, so a handler may return it for a progress page:
-
-```go
-func Show(r *web.Request) *web.Response {
-	run, found, err := workflow.Find(r, workflow.RunID(r.PathValue("run")))
-	if err != nil {
-		return web.Fail(err)
-	}
-	if !found {
-		return web.Abort(http.StatusNotFound)
-	}
-
-	return web.JSON(run)
-}
-```
-
-A `RunInfo` has the run's `Status`, its `Steps` with their tries and times, its `Output` as JSON, its `Error`, and its `Attributes`. Its `WaitingFor` method returns the tokens the run waits for, and a wait's `StepInfo.TimedOut` tells a wait that timed out from one that a resume answered.
 
 To stop a run, call `workflow.Cancel`, which `workflow:cancel` calls too. A step that's running finishes, and no step starts after it. Laravel dispatches `workflow.RunCancelled` with the reason you give, which also shows in `workflow:show` and `RunInfo.Error`:
 
