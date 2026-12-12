@@ -110,7 +110,7 @@ The driver uses your `default` [Redis connection](redis.md#configuration), which
 <a name="interacting-with-the-session"></a>
 ## Interacting with the session
 
-To read or write session data in a handler, call `r.Session()` on the request:
+To read or write session data in a handler, call `r.Session()` on the request. For example, `ValueOr` lets you read the user's preferred theme and supply a default for users who haven't chosen one:
 
 ```go
 package settings
@@ -122,10 +122,7 @@ import (
 )
 
 func Show(r *web.Request) *web.Response {
-	theme, ok := r.Session().Value[string]("theme")
-	if !ok {
-		theme = "light"
-	}
+	theme := r.Session().ValueOr("theme", "light")
 
 	return web.Text(fmt.Sprintf("You're using the %s theme", theme))
 }
@@ -139,18 +136,20 @@ Route middleware may call `r.Session()` as well. Calling `r.Session()` on a rout
 <a name="retrieving-data"></a>
 ### Retrieving data
 
-The `Value` method retrieves an item from the session and converts it into the type you name in brackets. Its second result is `false` if the key is missing or if the stored value can't become the requested type. You may use "dot" notation to read nested values:
+`ValueOr` uses the type of the default to read the stored value. It returns the default when the key is missing, holds `nil`, or can't be converted to that type. A stored `false`, `0`, or empty string still counts as a value. You may use "dot" notation to read nested values:
+
+```go
+locale := r.Session().ValueOr("settings.locale", "en")
+compact := r.Session().ValueOr("settings.compact", true)
+```
+
+If you need to know whether Laravel could read the value, call `Value` with the type in brackets. Its second result is `false` whenever `ValueOr` would use the default:
 
 ```go
 theme, ok := r.Session().Value[string]("settings.theme")
-
-locale, ok := r.Session().Value[string]("settings.locale")
-if !ok {
-	locale = "en"
-}
 ```
 
-The session stores its data as JSON, so `Value` is the method to reach for when you need a specific type. The `Get` method returns the item as JSON decoded it, or `nil` when it's missing, so a number you stored as an `int` comes back from `Get` as a `float64`, and a struct comes back as a `map[string]any`:
+The session stores its data as JSON. The `Get` method returns the item as JSON decoded it, or `nil` when it's missing. A number you stored as an `int` comes back from `Get` as a `float64`, and a struct comes back as a `map[string]any`:
 
 ```go
 status := r.Session().Get("status")
