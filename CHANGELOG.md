@@ -62,6 +62,7 @@ When only one relationship matches, you may omit its name in calls like `model.R
 
 ### Fixed
 
+* Validation stays linear when list items, map values, or nested fields fail to bind beside values that rules still check. With 4096 items and the field limit raised, such a request took about 800 ms and now takes about 40 ms.
 * Closed several request and WebSocket memory amplification paths: `Precognition-Validate-Only` matches wildcard patterns without compiling a regex; form, query, and multipart parsing enforce nested container limits and avoid quadratic path allocations in input transforms; multipart uploads cap per-part header size, count field names against `Limits.Body`, and limit empty file-input parts; `r.JSON` and `r.JSONInto` charge JSON container overhead against `Limits.Body`; validation sorts collection keys without allocating per-comparison errors and caps `:unexpected` in `AllowedKeys`; validation redirects bound flashed `_old_input` (and oversized cookie sessions skip encrypting and emitting `Set-Cookie` in production); and Reverb discards untrusted `channel_data` on public channels and defers parsing until authorization succeeds.
 * Laravel skips `Exists` and `Unique` checks inside a list or object that fails validation. List limits still apply when Precognition selects only the items.
 * `web.Back` and validation redirects ignore unsafe and cross-origin `Referer` headers. [#577](https://github.com/laravel/go-framework/pull/577)

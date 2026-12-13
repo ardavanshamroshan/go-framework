@@ -588,6 +588,7 @@ type run struct {
 	transformedConfirmations map[confirmTransformKey]any
 	numbers                  map[jsontext.Pointer]string
 	invalidInputs            map[jsontext.Pointer]Failure
+	invalidParents           map[jsontext.Pointer]struct{}
 	oversized                map[jsontext.Pointer]bool
 	omittedCheck             *omittedCheckState
 	ruleOtherReads           *[]string

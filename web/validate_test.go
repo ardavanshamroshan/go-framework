@@ -1181,3 +1181,69 @@ func TestValidateSeesNoFieldsInARequestWithoutABody(t *testing.T) {
 	c.PostJSON("/", map[string]any{"quantity": 0, "note": ""}).AssertStatus(http.StatusUnprocessableEntity).
 		AssertInvalid("quantity", "note")
 }
+
+type lineItem struct {
+	Quantity int    `json:"quantity"`
+	Name     string `json:"name"`
+}
+
+func (i *lineItem) Rules() validation.Rules {
+	return validation.For(i, rule.Field(&i.Name, rule.Required))
+}
+
+type bulkOrder struct {
+	Tags  []int      `json:"tags"`
+	Items []lineItem `json:"items"`
+}
+
+func (f *bulkOrder) Rules() validation.Rules {
+	return validation.For(f, rule.Field(&f.Tags, rule.Each(rule.Required, rule.Distinct)))
+}
+
+func TestValidationScalesLinearlyWithValuesThatFailToBind(t *testing.T) {
+	c := client(t, func(r *web.Request) *web.Response {
+		r.SetLimits(web.Limits{Body: 16 << 20, Fields: web.NoLimit})
+		if _, err := r.Validate[bulkOrder](); err != nil {
+			return web.Fail(err)
+		}
+
+		return web.NoContent()
+	}).WithHeader("Accept", "application/json")
+
+	// Every other tag and every item's quantity fail to bind, so the rules on
+	// the other tags and on each name check their values beside the failures.
+	body := func(n int) map[string]any {
+		tags, items := make([]any, n), make([]any, n)
+		for i := range n {
+			tags[i], items[i] = any(i), map[string]any{"quantity": "x", "name": "a"}
+			if i%2 == 1 {
+				tags[i] = "x"
+			}
+		}
+
+		return map[string]any{"tags": tags, "items": items}
+	}
+	timed := func(body map[string]any) time.Duration {
+		start := time.Now()
+		c.PostJSON("/", body).AssertStatus(http.StatusUnprocessableEntity)
+
+		return time.Since(start)
+	}
+
+	// Alternate the sizes, so a burst of load on the runner slows both alike,
+	// and take the fastest of many runs, so it rarely slows them all.
+	smallBody, largeBody := body(256), body(4096)
+	// The large body is validated to its end, not rejected before the rules run.
+	c.PostJSON("/", largeBody).AssertStatus(http.StatusUnprocessableEntity).AssertInvalid("tags.4095", "items.0.quantity")
+	small, large := time.Duration(1<<63-1), time.Duration(1<<63-1)
+	for range 15 {
+		small = min(small, timed(smallBody))
+		large = min(large, timed(largeBody))
+	}
+
+	// Sixteen times the input costs about 16x when validation is linear and
+	// 256x when it is quadratic.
+	if ratio := float64(large) / float64(small); ratio > 64 {
+		t.Fatalf("16x the input took %.0fx as long (%v for 256 items, %v for 4096), want linear-time validation", ratio, small, large)
+	}
+}

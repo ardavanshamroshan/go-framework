@@ -720,16 +720,23 @@ func (r *run) hasInvalidUnder(ptr jsontext.Pointer) bool {
 	if _, invalid := r.invalidInputs[ptr]; invalid {
 		return true
 	}
-	s := string(ptr)
-	prefix := s + "/"
-	for p := range r.invalidInputs {
-		ps := string(p)
-		if strings.HasPrefix(ps, prefix) || (ps != "" && strings.HasPrefix(s, ps+"/")) {
-			return true
+	if r.invalidParents == nil {
+		r.invalidParents = make(map[jsontext.Pointer]struct{}, len(r.invalidInputs))
+		for p := range r.invalidInputs {
+			for p != "" {
+				p = p.Parent()
+				if _, seen := r.invalidParents[p]; seen {
+					break
+				}
+				r.invalidParents[p] = struct{}{}
+			}
 		}
 	}
+	if _, parent := r.invalidParents[ptr]; parent {
+		return true
+	}
 
-	return false
+	return hasInvalidAncestor(r.invalidInputs, ptr)
 }
 
 type comparableBound struct {
