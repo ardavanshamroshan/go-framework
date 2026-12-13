@@ -148,9 +148,7 @@ type Limits struct {
 	// counted with its enclosing keys) at ten times Body (20 MiB by default).
 	Body int64
 	// Uploads is the maximum total size in bytes for multipart request bodies,
-	// including uploaded files, while Laravel reads them as a form. Anything
-	// else that reads a multipart body, such as a standard handler, is held
-	// to Body.
+	// including uploaded files.
 	Uploads int64
 	// Fields is the maximum number of fields allowed in a JSON body, form body,
 	// or query string.

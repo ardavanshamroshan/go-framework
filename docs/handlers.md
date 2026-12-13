@@ -232,7 +232,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 }
 ```
 
-The route still runs its middleware, so you may put a standard handler behind `auth.Authenticate`. Laravel leaves the request's body unread, so the standard handler can read the body itself. The body is held to the route's `Body` limit, even a multipart upload, so raise `Body` on a standard handler that accepts large uploads.
+The route still runs its middleware, so you may put a standard handler behind `auth.Authenticate`. Laravel leaves the request's body unread, so the standard handler can read the body itself.
 
 To mount a standard handler for one method, start the pattern with the method, as you would for an `http.ServeMux`. For example, a payment provider's library might give you a `webhook` handler for its `POST` requests:
 

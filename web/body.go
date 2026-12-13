@@ -473,8 +473,7 @@ func (r *Request) readMultipart(boundary string) (map[string]any, error) {
 	}
 
 	limits := *r.state.limits
-	// The form's files stream to disk, so it is held to the upload limit
-	// while this reads it, even when middleware wrapped the body.
+	// Only the form reader may read a multipart body past Limits.Body.
 	streaming := func(form bool) {
 		if r.state.body != nil {
 			r.state.body.form = form
@@ -691,8 +690,7 @@ func count(n int, noun string) string {
 
 // limitedBody enforces the request's body limit as the body is read. It
 // reads the limit late, so middleware on the matched route can still raise
-// or lower it. A multipart body is held to the upload limit only while
-// readMultipart reads it.
+// or lower it.
 type limitedBody struct {
 	body    io.ReadCloser
 	limits  *Limits
