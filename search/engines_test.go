@@ -348,9 +348,6 @@ func TestMeilisearchWritesTaggedFieldsAndTranslatesSearches(t *testing.T) {
 	}
 }
 
-// An index that's behind the database may still match a row on a filter
-// that the row no longer passes, so the results keep only the rows that pass
-// the filters on the table's columns.
 func TestResultsPassTheFiltersOnTheCurrentRows(t *testing.T) {
 	cfg := sqliteConfig(t, createTables, createTasks)
 	cfg.Search.Engine = "meilisearch"
@@ -359,13 +356,10 @@ func TestResultsPassTheFiltersOnTheCurrentRows(t *testing.T) {
 	httpclienttest.New(client).PreventStrayRequests().Respond("*", httpclienttest.AnswerFunc(func(req *httpclienttest.Request) httpclienttest.Answer {
 		switch routeOf(req) {
 		case "POST /indexes/searchtest_posts/search":
-			// The index still holds the draft, post 4, as published.
 			return httpclienttest.JSON(map[string]any{"hits": []any{map[string]any{"id": 4}, map[string]any{"id": 2}}, "totalHits": 2})
 		case "POST /indexes/articles/search":
-			// The index still holds Abigail's post, 3, as Taylor's.
 			return httpclienttest.JSON(map[string]any{"hits": []any{map[string]any{"id": 3}, map[string]any{"id": 2}}, "totalHits": 2})
 		case "POST /indexes/searchtest_tasks/search":
-			// The index matches every task, as it did before the ratings changed.
 			return httpclienttest.JSON(map[string]any{"hits": []any{map[string]any{"id": 1}, map[string]any{"id": 2}, map[string]any{"id": 3}, map[string]any{"id": 4}}, "totalHits": 4})
 		}
 		return httpclienttest.JSON(map[string]any{"taskUid": 1}).WithStatus(202)
@@ -402,14 +396,11 @@ func TestResultsPassTheFiltersOnTheCurrentRows(t *testing.T) {
 		t.Errorf("the search with a native filter found %q, want both posts", got)
 	}
 
-	// A document field that isn't a column stays with the engine.
 	articles, err := search.Query[article]("carbonara").WhereEq("author", "Taylor").WhereEq("user_id", taylor.ID).Get(ctx)
 	if got := mustTitles(t, articles, err); !slices.Equal(got, []string{"Carbonara at home"}) {
 		t.Errorf("the articles by Taylor are %q, want only Taylor's post", got)
 	}
 
-	// An index matches a document without the value on != and NOT IN, so a
-	// task without a rating stays.
 	tasks, err := search.Query[task]("task").WhereNe("rating", 5).Get(ctx)
 	if got := mustTitles(t, tasks, err); !slices.Equal(got, []string{"Brew tea task", "Coffee review task", "Write notes task"}) {
 		t.Errorf("the tasks not rated 5 are %q, want those rated otherwise or not at all", got)
@@ -1195,7 +1186,6 @@ func TestTurbopufferSearchesByMeaning(t *testing.T) {
 				return httpclienttest.JSON(map[string]any{"aggregations": map[string]any{"count": 4}})
 			}
 			if strings.Contains(string(req.Body), "queries") {
-				// The hybrid search filters by category, so it fuses the desserts.
 				rows := []any{map[string]any{"id": 3, "$dist": 0.1}, map[string]any{"id": 2, "$dist": 0.2}}
 				return httpclienttest.JSON(map[string]any{"results": []any{map[string]any{"rows": rows}}})
 			}
