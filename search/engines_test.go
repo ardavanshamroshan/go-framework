@@ -1189,11 +1189,12 @@ func TestTurbopufferSearchesByMeaning(t *testing.T) {
 			if strings.Contains(string(req.Body), "aggregate_by") {
 				return httpclienttest.JSON(map[string]any{"aggregations": map[string]any{"count": 4}})
 			}
-			rows := []any{map[string]any{"id": 3, "$dist": 0.1}, map[string]any{"id": 1, "$dist": 0.2}}
 			if strings.Contains(string(req.Body), "queries") {
+				// The hybrid search filters by category, so it fuses the desserts.
+				rows := []any{map[string]any{"id": 3, "$dist": 0.1}, map[string]any{"id": 2, "$dist": 0.2}}
 				return httpclienttest.JSON(map[string]any{"results": []any{map[string]any{"rows": rows}}})
 			}
-			return httpclienttest.JSON(map[string]any{"rows": rows})
+			return httpclienttest.JSON(map[string]any{"rows": []any{map[string]any{"id": 3, "$dist": 0.1}, map[string]any{"id": 1, "$dist": 0.2}}})
 		case "POST /v2/namespaces/searchtest_posts/query":
 			return httpclienttest.JSON(map[string]any{"rows": []any{map[string]any{"id": 2, "$dist": 0.1}, map[string]any{"id": 3, "$dist": 0.2}}})
 		}
@@ -1232,7 +1233,7 @@ func TestTurbopufferSearchesByMeaning(t *testing.T) {
 		t.Errorf("the second page has %q of %d, %v, want the carbonara note of 4", titlesOf(page.Items()), page.Total(), err)
 	}
 	hybrid, err := search.Query[note]("pasta").Hybrid().Weights(1, 3).WhereEq("category", "dessert").Get(ctx)
-	if got := mustTitles(t, hybrid, err); !slices.Equal(got, []string{"Spaghetti for dessert", "How I make carbonara"}) {
+	if got := mustTitles(t, hybrid, err); !slices.Equal(got, []string{"Spaghetti for dessert", "Chocolate cake"}) {
 		t.Errorf("the hybrid search found %q, want Turbopuffer's fused order", got)
 	}
 	queries := sent(http, "POST /v2/namespaces/searchtest_notes/query")
