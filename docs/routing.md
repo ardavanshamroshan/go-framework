@@ -779,7 +779,7 @@ A server that accepts request bodies of any size lets one client fill its memory
 | Limit | Default | What it limits |
 | --- | --- | --- |
 | `Body` | 2 MiB | The size of a JSON or form body, plus a cumulative JSON key budget of ten times `Body` (20 MiB by default). |
-| `Uploads` | 16 MiB | The size of a multipart body, including its files. |
+| `Uploads` | 16 MiB | The size of a multipart body that Laravel reads as a form, including its files. Anything else that reads a multipart body is held to `Body`. |
 | `Fields` | 1000 | The number of fields in a JSON body, form body, or query string. |
 | `Files` | 20 | The number of files in a body. |
 
