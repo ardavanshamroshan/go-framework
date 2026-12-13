@@ -348,6 +348,78 @@ func TestMeilisearchWritesTaggedFieldsAndTranslatesSearches(t *testing.T) {
 	}
 }
 
+// An index that's behind the database may still match a row on a filter
+// that the row no longer passes, so the results keep only the rows that pass
+// the filters on the table's columns.
+func TestResultsPassTheFiltersOnTheCurrentRows(t *testing.T) {
+	cfg := sqliteConfig(t, createTables, createTasks)
+	cfg.Search.Engine = "meilisearch"
+	cfg.Search.Meilisearch = config.Meilisearch{Host: "http://meili.test"}
+	client := laraveltest.New(t, laravel.Options{Config: cfg, Drivers: drivers, Searchable: []any{post{}, article{}, task{}}})
+	httpclienttest.New(client).PreventStrayRequests().Respond("*", httpclienttest.AnswerFunc(func(req *httpclienttest.Request) httpclienttest.Answer {
+		switch routeOf(req) {
+		case "POST /indexes/searchtest_posts/search":
+			// The index still holds the draft, post 4, as published.
+			return httpclienttest.JSON(map[string]any{"hits": []any{map[string]any{"id": 4}, map[string]any{"id": 2}}, "totalHits": 2})
+		case "POST /indexes/articles/search":
+			// The index still holds Abigail's post, 3, as Taylor's.
+			return httpclienttest.JSON(map[string]any{"hits": []any{map[string]any{"id": 3}, map[string]any{"id": 2}}, "totalHits": 2})
+		case "POST /indexes/searchtest_tasks/search":
+			// The index matches every task, as it did before the ratings changed.
+			return httpclienttest.JSON(map[string]any{"hits": []any{map[string]any{"id": 1}, map[string]any{"id": 2}, map[string]any{"id": 3}, map[string]any{"id": 4}}, "totalHits": 4})
+		}
+		return httpclienttest.JSON(map[string]any{"taskUid": 1}).WithStatus(202)
+	}))
+	ctx := client.Context()
+	taylor, _, _ := seed(t, ctx)
+	seedTasks(t, ctx)
+
+	published := search.Query[post]("carbonara").WhereEq("published", true)
+	found, err := published.Get(ctx)
+	if got := mustTitles(t, found, err); !slices.Equal(got, []string{"Carbonara at home"}) {
+		t.Errorf("Get found %q, want only the published post", got)
+	}
+	page, err := published.Paginate(ctx, pagination.Page{Number: 1, Size: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := titlesOf(page.Items()); !slices.Equal(got, []string{"Carbonara at home"}) {
+		t.Errorf("Paginate found %q, want only the published post", got)
+	}
+	simple, err := published.SimplePaginate(ctx, pagination.Page{Number: 1, Size: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := titlesOf(simple.Items()); !slices.Equal(got, []string{"Carbonara at home"}) {
+		t.Errorf("SimplePaginate found %q, want only the published post", got)
+	}
+	found, err = search.Query[post]("carbonara").Get(ctx)
+	if got := mustTitles(t, found, err); !slices.Equal(got, []string{"Draft about carbonara", "Carbonara at home"}) {
+		t.Errorf("the search without filters found %q, want both posts", got)
+	}
+	found, err = published.Options(map[string]any{"filter": "published = false OR user_id = 2"}).Get(ctx)
+	if got := mustTitles(t, found, err); !slices.Equal(got, []string{"Draft about carbonara", "Carbonara at home"}) {
+		t.Errorf("the search with a native filter found %q, want both posts", got)
+	}
+
+	// A document field that isn't a column stays with the engine.
+	articles, err := search.Query[article]("carbonara").WhereEq("author", "Taylor").WhereEq("user_id", taylor.ID).Get(ctx)
+	if got := mustTitles(t, articles, err); !slices.Equal(got, []string{"Carbonara at home"}) {
+		t.Errorf("the articles by Taylor are %q, want only Taylor's post", got)
+	}
+
+	// An index matches a document without the value on != and NOT IN, so a
+	// task without a rating stays.
+	tasks, err := search.Query[task]("task").WhereNe("rating", 5).Get(ctx)
+	if got := mustTitles(t, tasks, err); !slices.Equal(got, []string{"Brew tea task", "Coffee review task", "Write notes task"}) {
+		t.Errorf("the tasks not rated 5 are %q, want those rated otherwise or not at all", got)
+	}
+	tasks, err = search.Query[task]("task").WhereNotIn("rating", []int64{1, 3}).Get(ctx)
+	if got := mustTitles(t, tasks, err); !slices.Equal(got, []string{"Grind coffee task", "Brew tea task"}) {
+		t.Errorf("the tasks not rated 1 or 3 are %q, want those rated otherwise or not at all", got)
+	}
+}
+
 func TestTypesenseCreatesTheCollectionOnTheFirstWriteAndTranslatesSearches(t *testing.T) {
 	var exists atomic.Bool
 	client, http := engineClient(t, func(cfg *config.Config) {

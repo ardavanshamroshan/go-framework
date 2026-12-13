@@ -433,7 +433,7 @@ func (ix *index) structField(column string) (reflect.StructField, bool) {
 // first.
 func (b *Builder[T]) database(ctx context.Context, ix *index) *model.Builder[T] {
 	dialect := db.From(ctx).Dialect()
-	q, blank := b.filtered(ix), strings.TrimSpace(b.terms) == ""
+	q, blank := b.filtered(ix, false), strings.TrimSpace(b.terms) == ""
 	if !blank {
 		q = matching(q, ix, b.terms, dialect)
 	}
@@ -455,17 +455,31 @@ func (b *Builder[T]) database(ctx context.Context, ix *index) *model.Builder[T] 
 }
 
 // filtered returns a model query of the rows SearchIndexed keeps that pass
-// the search's filters, which prepare checked. Each filter's value goes to
-// the query as given, so a comparison with nil is IS NULL, as in a model
-// query.
-func (b *Builder[T]) filtered(ix *index) *model.Builder[T] {
+// the search's filters on the table's columns, which prepare checked. Each
+// filter's value goes to the query as given, so a comparison with nil is IS
+// NULL, as in a model query. With nullPasses, a NULL column passes != and
+// NOT IN, as a document without the value does in an index.
+func (b *Builder[T]) filtered(ix *index, nullPasses bool) *model.Builder[T] {
 	q := indexedQuery[T]()
 	for _, f := range b.filters {
+		if !ix.columns[f.Column] {
+			continue
+		}
 		column := ix.table + "." + f.Column
-		switch f.Op {
-		case In:
+		switch {
+		case nullPasses && f.Op == NotIn:
+			q = q.WhereGroup(func(g *model.Builder[T]) *model.Builder[T] {
+				return g.WhereNull(column).OrWhereGroup(func(g *model.Builder[T]) *model.Builder[T] {
+					return g.WhereNotIn(column, f.Values)
+				})
+			})
+		case nullPasses && f.Op == NotEqual && f.Value != nil:
+			q = q.WhereGroup(func(g *model.Builder[T]) *model.Builder[T] {
+				return g.WhereNull(column).OrWhere(column, f.Op.String(), f.Value)
+			})
+		case f.Op == In:
 			q = q.WhereIn(column, f.Values)
-		case NotIn:
+		case f.Op == NotIn:
 			q = q.WhereNotIn(column, f.Values)
 		default:
 			q = q.Where(column, f.Op.String(), f.Value)
@@ -643,14 +657,20 @@ func (b *Builder[T]) found(ctx context.Context, s *Searcher, ix *index, vector d
 	return keys, total, err
 }
 
-// load returns the models with keys in their order, through SearchIndexed
-// and With, leaving out the keys whose rows are gone, which an index that's
-// behind the database still holds.
+// load returns the models with keys in their order, through SearchIndexed,
+// the search's filters on the table's columns unless a native filter in
+// Options replaces them, and With, leaving out the keys whose rows are gone
+// or no longer pass the filters, which an index that's behind the database
+// still holds.
 func (b *Builder[T]) load(ctx context.Context, ix *index, keys []any) ([]T, error) {
 	if len(keys) == 0 {
 		return []T{}, nil
 	}
-	found, err := indexedQuery[T]().WhereIn(ix.keyColumn(), keys).With(b.with...).Get(ctx)
+	q := b.filtered(ix, true)
+	if slices.ContainsFunc([]string{"filter", "filter_by", "filters"}, func(option string) bool { _, ok := b.options[option]; return ok }) {
+		q = indexedQuery[T]()
+	}
+	found, err := q.WhereIn(ix.keyColumn(), keys).With(b.with...).Get(ctx)
 	if err != nil {
 		return []T{}, err
 	}

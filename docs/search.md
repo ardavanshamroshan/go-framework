@@ -363,6 +363,8 @@ documents, err := search.Query[models.Document](terms).
 	Paginate(r, r.Page(15))
 ```
 
+When Laravel loads the matches from your table, it checks each filter on a column again, so a row that no longer passes a filter is left out even before its index catches up. A null column passes `WhereNe` and `WhereNotIn`, as it does in an index. A `SearchDocument` field with the same name as a column is checked against that column, so it should hold the column's value.
+
 If a reader can pick a category beside the search box, use `WhereEqIf` to filter by category only when they choose one. The first argument decides whether Laravel adds the filter, so you can also filter by values like `0` or `false`:
 
 ```go
