@@ -473,7 +473,7 @@ func (b *Builder[T]) filtered(ix *index, nullPasses bool) *model.Builder[T] {
 					return g.WhereNotIn(column, f.Values)
 				})
 			})
-		case nullPasses && f.Op == NotEqual && f.Value != nil:
+		case nullPasses && f.Op == NotEqual && value(f.Value) != nil:
 			q = q.WhereGroup(func(g *model.Builder[T]) *model.Builder[T] {
 				return g.WhereNull(column).OrWhere(column, f.Op.String(), f.Value)
 			})

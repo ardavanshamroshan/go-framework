@@ -414,6 +414,11 @@ func TestResultsPassTheFiltersOnTheCurrentRows(t *testing.T) {
 	if got := mustTitles(t, tasks, err); !slices.Equal(got, []string{"Brew tea task", "Coffee review task", "Write notes task"}) {
 		t.Errorf("the tasks not rated 5 are %q, want those rated otherwise or not at all", got)
 	}
+	var unrated *int64
+	tasks, err = search.Query[task]("task").WhereNe("rating", unrated).Get(ctx)
+	if got := mustTitles(t, tasks, err); !slices.Equal(got, []string{"Grind coffee task", "Coffee review task", "Write notes task"}) {
+		t.Errorf("the tasks with a rating are %q, want the rated ones", got)
+	}
 	tasks, err = search.Query[task]("task").WhereNotIn("rating", []int64{1, 3}).Get(ctx)
 	if got := mustTitles(t, tasks, err); !slices.Equal(got, []string{"Grind coffee task", "Brew tea task"}) {
 		t.Errorf("the tasks not rated 1 or 3 are %q, want those rated otherwise or not at all", got)
