@@ -10,10 +10,13 @@ import (
 	"mime"
 	"mime/multipart"
 	"mime/quotedprintable"
+	"net/http"
+	"net/http/httptest"
 	netmail "net/mail"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 
@@ -158,6 +161,43 @@ func TestAMissingAttachmentFailsTheSend(t *testing.T) {
 
 	if _, err := email.MIME(context.Background()); err == nil || !strings.Contains(err.Error(), "couldn't read the attachment gone.pdf") {
 		t.Errorf("got %v", err)
+	}
+}
+
+func TestAURLAttachmentFollowsRedirectsOnlyOverHTTPS(t *testing.T) {
+	var fetched atomic.Int32
+	internal := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fetched.Add(1); w.Write([]byte("internal")) }))
+	defer internal.Close()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/to-http", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, internal.URL, http.StatusFound) })
+	mux.HandleFunc("/to-credentials", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "https://user:s3cret@"+r.Host+"/a.pdf", http.StatusFound)
+	})
+	mux.HandleFunc("/to-https", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/a.pdf", http.StatusFound) })
+	mux.HandleFunc("/loop", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/loop", http.StatusFound) })
+	mux.HandleFunc("/a.pdf", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("%PDF")) })
+	server := httptest.NewTLSServer(mux)
+	defer server.Close()
+	transport := http.DefaultTransport
+	http.DefaultTransport = server.Client().Transport
+	t.Cleanup(func() { http.DefaultTransport = transport })
+
+	for path, want := range map[string]string{
+		"/to-http":        "doesn't use HTTPS",
+		"/to-credentials": "doesn't use HTTPS",
+		"/loop":           "stopped after 10 redirects",
+	} {
+		_, err := mail.AttachURL(server.URL + path).Read(context.Background())
+
+		if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "s3cret") {
+			t.Errorf("%s: got %v, want an error containing %q", path, err, want)
+		}
+	}
+	if fetched.Load() != 0 {
+		t.Error("the plain-HTTP server was fetched")
+	}
+	if data, err := mail.AttachURL(server.URL + "/to-https").Read(context.Background()); err != nil || string(data) != "%PDF" {
+		t.Errorf("an HTTPS redirect read %q, %v", data, err)
 	}
 }
 

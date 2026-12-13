@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -211,6 +212,14 @@ func readFile(open func(string) (fs.File, error), name string, limit int64) ([]b
 	return io.ReadAll(io.LimitReader(f, limit+1))
 }
 
+// secure reports whether a URL attachment's URL uses HTTPS, has a host, and
+// holds no credentials.
+func secure(u *url.URL) bool {
+	return u.Scheme == "https" && u.Host != "" && u.User == nil
+}
+
+// download fetches a URL attachment, following a redirect only to a URL that
+// [secure] accepts.
 func download(ctx context.Context, link string, limit int64) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -219,7 +228,21 @@ func download(ctx context.Context, link string, limit int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	res, err := http.DefaultClient.Do(req)
+	var refused error
+	client := &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		switch {
+		case len(via) >= 10:
+			refused = errors.New("stopped after 10 redirects")
+		case !secure(req.URL):
+			refused = errors.New("it redirected to a URL that doesn't use HTTPS or includes credentials")
+		}
+		return refused
+	}}
+	res, err := client.Do(req)
+	if refused != nil {
+		// The error would otherwise name the redirect's URL, which can hold credentials.
+		return nil, refused
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -310,7 +333,7 @@ func (a Attachment) check() error {
 	}
 	if a.url != "" {
 		parsed, err := url.Parse(a.url)
-		if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil {
+		if err != nil || !secure(parsed) {
 			return fmt.Errorf("mail: the attachment %s must use HTTPS and can't include credentials in its URL", a.Name())
 		}
 	}

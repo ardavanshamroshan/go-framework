@@ -223,6 +223,45 @@ func TestOnlyLastingRefusalsArePermanent(t *testing.T) {
 	}
 }
 
+func TestWebhooksMustUseHTTPS(t *testing.T) {
+	client := app(t)
+	fake := httpclienttest.New(client).Respond("*", httpclienttest.Text("ok"))
+
+	for _, url := range []string{"http://hooks.slack.com/services/T0/B0/X", "hooks.slack.com/services/T0/B0/X"} {
+		err := notification.Send(client.Context(), deployed{slack.Message{Text: "Hi"}}, team{slack.Route{Webhook: url}})
+
+		if err == nil || !strings.Contains(err.Error(), "must use HTTPS") {
+			t.Errorf("%s: Send returned %v, want the URL refused", url, err)
+		}
+	}
+	fake.AssertNothingSent()
+}
+
+func TestWebhooksFollowNoRedirects(t *testing.T) {
+	client := app(t)
+	fake := httpclienttest.New(client).
+		Respond("hooks.slack.com/*", httpclienttest.Status(307).WithHeader("Location", "https://elsewhere.test/hook")).
+		Respond("elsewhere.test/*", httpclienttest.Text("ok"))
+
+	err := notification.Send(client.Context(), deployed{slack.Message{Text: "Hi"}}, team{slack.Route{Webhook: "https://hooks.slack.com/services/T0/B0/X"}})
+
+	if err == nil || !strings.Contains(err.Error(), "HTTP 307") {
+		t.Errorf("Send returned %v, want the redirect refused", err)
+	}
+	fake.AssertSentCount(1)
+}
+
+func TestWebhookRefusalsReportOnlyTheStatus(t *testing.T) {
+	client := app(t)
+	httpclienttest.New(client).Respond("hooks.slack.com/*", httpclienttest.Status(404).WithBody([]byte("no_service")))
+
+	err := notification.Send(client.Context(), deployed{slack.Message{Text: "Hi"}}, team{slack.Route{Webhook: "https://hooks.slack.com/services/T0/B0/X"}})
+
+	if err == nil || !strings.Contains(err.Error(), "HTTP 404") || strings.Contains(err.Error(), "no_service") {
+		t.Errorf("Send returned %v, want the status without the response's body", err)
+	}
+}
+
 func TestFailuresNeverShowTheWebhooksURL(t *testing.T) {
 	secret := "https://hooks.slack.com/services/T0/B0/SECRET"
 	for _, answer := range []httpclienttest.Answer{httpclienttest.FailedConnection(), httpclienttest.Status(500)} {

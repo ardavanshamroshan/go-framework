@@ -6,6 +6,8 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/url"
 	"time"
 
 	"go.laravel.com/config"
@@ -31,7 +33,8 @@ type Route struct {
 	// workspace [Installation]. An empty string uses SLACK_BOT_TOKEN.
 	Token string `json:"token,omitzero"`
 	// Webhook is an incoming webhook URL that posts to its configured channel
-	// without a bot token. Set either Channel or Webhook, not both.
+	// without a bot token. Set either Channel or Webhook, not both. If the URL
+	// doesn't use HTTPS, the send fails.
 	Webhook string `json:"webhook,omitzero"`
 }
 
@@ -128,17 +131,21 @@ func postMessage(ctx context.Context, route Route, message wireMessage) error {
 
 // postWebhook posts to a webhook, whose URL is its secret, so no error
 // holds the HTTP client's error, which names the URL.
-func postWebhook(ctx context.Context, url string, message wireMessage) error {
+func postWebhook(ctx context.Context, link string, message wireMessage) error {
+	if u, err := url.Parse(link); err != nil || u.Scheme != "https" || u.Host == "" {
+		return &RejectedError{Status: http.StatusBadRequest, Err: errors.New("slack: the webhook's URL must use HTTPS")}
+	}
 	body, err := json.Marshal(message)
 	if err != nil {
 		return err
 	}
-	res, err := client(config.From(ctx).Slack).RedactURL().Body(body, "application/json; charset=utf-8").Post(ctx, url)
+	noRedirects := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	res, err := client(config.From(ctx).Slack).CheckRedirect(noRedirects).RedactURL().Body(body, "application/json; charset=utf-8").Post(ctx, link)
 	if err != nil {
 		return errors.New("slack: couldn't send the message to Slack's webhook: no response arrived")
 	}
 	if !res.Successful() {
-		return &RejectedError{Status: res.Status, Err: fmt.Errorf("slack: Slack's webhook refused the message with HTTP %d: %s", res.Status, res.Text())}
+		return &RejectedError{Status: res.Status, Err: fmt.Errorf("slack: Slack's webhook refused the message with HTTP %d", res.Status)}
 	}
 
 	return nil
