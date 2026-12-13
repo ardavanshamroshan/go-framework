@@ -62,6 +62,7 @@ When only one relationship matches, you may omit its name in calls like `model.R
 
 ### Fixed
 
+* Searches through Meilisearch, Typesense, or Turbopuffer leave out rows that no longer pass their filters on table columns, even before the index catches up. [#687](https://github.com/laravel/go-framework/pull/687)
 * Closed several request and WebSocket memory amplification paths: `Precognition-Validate-Only` matches wildcard patterns without compiling a regex; form, query, and multipart parsing enforce nested container limits and avoid quadratic path allocations in input transforms; multipart uploads cap per-part header size, count field names against `Limits.Body`, and limit empty file-input parts; `r.JSON` and `r.JSONInto` charge JSON container overhead against `Limits.Body`; validation sorts collection keys without allocating per-comparison errors and caps `:unexpected` in `AllowedKeys`; validation redirects bound flashed `_old_input` (and oversized cookie sessions skip encrypting and emitting `Set-Cookie` in production); and Reverb discards untrusted `channel_data` on public channels and defers parsing until authorization succeeds.
 * Laravel skips `Exists` and `Unique` checks inside a list or object that fails validation. List limits still apply when Precognition selects only the items.
 * `web.Back` and validation redirects ignore unsafe and cross-origin `Referer` headers. [#577](https://github.com/laravel/go-framework/pull/577)
