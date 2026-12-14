@@ -233,9 +233,43 @@ func (r *Request) RouteIs(patterns ...string) bool {
 
 // Is reports whether the request path matches any pattern in patterns, where
 // "*" matches any sequence of characters including slashes (for example,
-// r.Is("admin/*")).
+// r.Is("admin/*")). An encoded slash doesn't separate segments, as in
+// routing, so it stays %2F, and a percent sign stays %25: /a%2Fb matches
+// "a%2Fb" and not "a/*", and /100%25 matches "100%25".
 func (r *Request) Is(patterns ...string) bool {
-	return matchesAny(patterns, strings.Trim(r.URL.Path, "/"))
+	path := r.URL.Path
+	if strings.Contains(path, "%") || strings.Contains(r.URL.RawPath, "%2F") || strings.Contains(r.URL.RawPath, "%2f") {
+		path = keepEncodedSlashes(r.URL.EscapedPath())
+	}
+
+	return matchesAny(patterns, strings.Trim(path, "/"))
+}
+
+// keepEncodedSlashes decodes escaped, except that an encoded slash stays %2F
+// and an encoded percent sign stays %25.
+func keepEncodedSlashes(escaped string) string {
+	var b strings.Builder
+	b.Grow(len(escaped))
+	for i := 0; i < len(escaped); i++ {
+		if escaped[i] == '%' && i+2 < len(escaped) {
+			if c, err := strconv.ParseUint(escaped[i+1:i+3], 16, 8); err == nil {
+				switch c {
+				case '/':
+					b.WriteString("%2F")
+				case '%':
+					b.WriteString("%25")
+				default:
+					b.WriteByte(byte(c))
+				}
+				i += 2
+
+				continue
+			}
+		}
+		b.WriteByte(escaped[i])
+	}
+
+	return b.String()
 }
 
 func matchesAny(patterns []string, text string) bool {
