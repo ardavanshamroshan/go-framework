@@ -156,8 +156,10 @@ func TestParentMountCannotIssueURLsForANestedDisk(t *testing.T) {
 	if _, err := public.TemporaryUploadURL(ctx, "private/local/invoices/1.pdf", time.Minute); !errors.Is(err, errors.ErrUnsupported) {
 		t.Errorf("TemporaryUploadURL beneath the local mount = %v, want errors.ErrUnsupported", err)
 	}
-	if _, err := public.URL(ctx, "private/local/invoices/1.pdf"); !errors.Is(err, errors.ErrUnsupported) {
-		t.Errorf("URL beneath the local mount = %v, want errors.ErrUnsupported", err)
+	for _, path := range []string{"private/local/invoices/1.pdf", "private/local"} {
+		if _, err := public.URL(ctx, path); !errors.Is(err, errors.ErrUnsupported) {
+			t.Errorf("URL(%q) = %v, want errors.ErrUnsupported", path, err)
+		}
 	}
 	if link, err := public.URL(ctx, "private/local-other/1.pdf"); err != nil || link != "http://localhost/storage/private/local-other/1.pdf" {
 		t.Errorf("URL beside the local mount = %q, %v", link, err)

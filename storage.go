@@ -56,17 +56,16 @@ type mountedDisk struct {
 type mountedDisks []mountedDisk
 
 // serve answers a request with the disk whose mount is the longest prefix
-// of the decoded path without empty or . segments, so each disk serves
-// every spelling of the paths beneath its mount.
+// of the decoded path without empty or . segments. A mount's own path
+// names no file.
 func (mounts mountedDisks) serve(r *web.Request) *web.Response {
-	var path strings.Builder
-	for segment := range strings.SplitSeq(r.URL.Path, "/") {
-		if segment != "" && segment != "." {
-			path.WriteString("/" + segment)
-		}
-	}
+	segments := slices.DeleteFunc(strings.Split(r.URL.Path, "/"), func(segment string) bool { return segment == "" || segment == "." })
+	path := "/" + strings.Join(segments, "/")
 	for _, m := range mounts {
-		if rest, ok := strings.CutPrefix(path.String(), m.mount+"/"); ok {
+		if path == m.mount {
+			break
+		}
+		if rest, ok := strings.CutPrefix(path, m.mount+"/"); ok {
 			return m.serve(r, rest)
 		}
 	}
