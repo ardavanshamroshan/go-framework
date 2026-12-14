@@ -660,9 +660,8 @@ func (d *Disk) sign(ctx context.Context, store driver, path string, lifetime tim
 	return SignedRequest{}, fmt.Errorf("storage: the %s disk can't have temporary URLs: %w", d.label(), errors.ErrUnsupported)
 }
 
-// serves reports whether the application serves path from store's mount:
-// store must be a named disk, and no other disk may be mounted deeper at
-// path.
+// serves reports whether store is a named disk whose mount serves path,
+// with no other disk mounted deeper.
 func (d *Disk) serves(store *local, path string) bool {
 	if store.mount == "" || d.urls == nil {
 		return false
