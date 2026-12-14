@@ -702,8 +702,6 @@ If the search engine fails during a sync (for example, when the search service i
 
 The `database` engine queries your tables directly and has no separate index to sync, except for the embeddings of a model that defines [`SearchEmbeddingDimensions`](#embedding-your-models).
 
-Laravel syncs only rows from your application's database, because a queued sync re-reads the row from that database and the index holds one document per primary key. A write through a context from [`db.Connection`](database.md#using-more-than-one-database) or another database's `Context` doesn't sync. Laravel reports the error instead, and `search.Sync` returns it. A search through such a context returns the same error, except on the `database` engine, which searches that database's table.
-
 <a name="queueing-syncs"></a>
 ### Queueing syncs
 
