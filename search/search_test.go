@@ -916,6 +916,65 @@ func TestMutedWritesDontSyncUntilSyncRuns(t *testing.T) {
 	})
 }
 
+func TestRowsFromAnotherConnectionAreNotSyncedOrSearched(t *testing.T) {
+	cfg := sqliteConfig(t, createTables)
+	cfg.Database.Connections = map[string]config.Connection{"other": {URL: sqliteConfig(t, createTables).Database.URL}}
+	client := newClient(t, cfg)
+	index := newMemory(t, client)
+	ctx := client.Context()
+	other := db.Connection(ctx, "other")
+
+	titles := func() []any {
+		var titles []any
+		for _, document := range index.Documents[post]() {
+			titles = append(titles, document["title"])
+		}
+		return titles
+	}
+	first := post{Title: "First", Slug: "first", Published: true}
+	if err := model.Create(ctx, &first); err != nil {
+		t.Fatal(err)
+	}
+	second := post{Title: "Second", Slug: "second", Published: true}
+	if err := model.Create(other, &second); err != nil {
+		t.Fatal(err)
+	}
+	if err := model.Update(other, &second, db.Values{"title": "Second, edited"}); err != nil {
+		t.Fatal(err)
+	}
+	if second.ID != first.ID {
+		t.Fatalf("the posts have the keys %d and %d, want the same key", first.ID, second.ID)
+	}
+	want := "so rows from another database connection can't be synced to it or searched in it"
+	for _, rows := range []any{second, model.Query[post]()} {
+		if err := search.Sync(other, rows); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("Sync of %T on another connection returned %v, want an error containing %q", rows, err, want)
+		}
+	}
+	if _, err := search.Query[post]("First").Get(other); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("a search on another connection returned %v, want an error containing %q", err, want)
+	}
+	if err := model.Delete(other, &second); err != nil {
+		t.Fatal(err)
+	}
+	if got := titles(); !slices.Equal(got, []any{"First"}) {
+		t.Errorf("after the other connection's writes, the index holds the titles %v, want only First", got)
+	}
+
+	if err := model.Update(ctx, &first, db.Values{"title": "First, edited"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := search.Sync(ctx, model.Query[post]()); err != nil {
+		t.Fatal(err)
+	}
+	if got := titles(); !slices.Equal(got, []any{"First, edited"}) {
+		t.Errorf("the index holds the titles %v, want only First, edited", got)
+	}
+	if _, err := search.Query[post]("First").Get(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestAFailedQueuedSyncWaitsBeforeItsRetry(t *testing.T) {
 	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
 		cfg.Search.Queue, cfg.Search.Engine = true, "down"

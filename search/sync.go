@@ -159,6 +159,9 @@ func (ix *index) callNeedsReindex(e any) bool {
 // syncOne makes the index match the database for the row with key: queued
 // and debounced with SEARCH_QUEUE, or now under the row's lock.
 func (s *Searcher) syncOne(ctx context.Context, ix *index, key any) error {
+	if err := onDefaultConnection(ctx, ix); err != nil {
+		return err
+	}
 	if s.cfg.Queue {
 		options := syncOptions
 		options.DebounceFor, options.MaxWait = s.cfg.DebounceFor, s.cfg.MaxWait
@@ -174,11 +177,28 @@ func (s *Searcher) syncOne(ctx context.Context, ix *index, key any) error {
 // most chunkSize of them, without the rows' locks or debouncing: queued as
 // one job with SEARCH_QUEUE, or now.
 func (s *Searcher) syncMany(ctx context.Context, ix *index, keys []any) error {
+	if err := onDefaultConnection(ctx, ix); err != nil {
+		return err
+	}
 	if s.cfg.Queue {
 		return dispatch(ctx, ix, keys, syncOptions)
 	}
 
 	return s.apply(ctx, ix, keys)
+}
+
+// onDefaultConnection returns an error unless ctx's queries run on the
+// application's database. The index holds that database's rows, one document
+// per key, and a queued sync reads them again from it, so rows of another
+// database would replace or remove the documents of other rows, or match
+// them in a search.
+func onDefaultConnection(ctx context.Context, ix *index) error {
+	app, ok := scope.Find[interface{ DB() *db.DB }](ctx)
+	if !ok || db.From(ctx).Pool() == app.DB().Pool() {
+		return nil
+	}
+
+	return fmt.Errorf("search: the index of %s holds the rows of the application's database, one document per key, so rows from another database connection can't be synced to it or searched in it", ix.Model)
 }
 
 // dispatch queues the sync of the rows with keys with options.
@@ -332,7 +352,9 @@ func (ix *index) eachChunk(ctx context.Context, q *db.Query, fn func(keys []any)
 //
 // Sync panics if ctx doesn't carry an application scope, and returns an
 // error when models isn't a searchable model, a slice of one, or a query of
-// one.
+// one. It returns an error as well when ctx's queries run on another
+// database than the application's, such as one from db.Connection, because
+// the index holds one document per key.
 func Sync(ctx context.Context, models any) error {
 	s := from(ctx, "search.Sync")
 	v := reflect.ValueOf(models)

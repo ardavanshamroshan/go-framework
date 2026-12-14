@@ -361,6 +361,9 @@ func (s *Searcher) Import(ctx context.Context, model string, fresh bool) (Result
 		imported.Skipped = true
 		return imported, nil
 	}
+	if err := onDefaultConnection(ctx, ix); err != nil {
+		return imported, err
+	}
 	if fresh && s.engine != nil {
 		if err := s.engine.Flush(ctx, &ix.Index); err != nil {
 			return imported, err

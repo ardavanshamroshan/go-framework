@@ -348,6 +348,11 @@ func (b *Builder[T]) prepare(ctx context.Context) (*Searcher, *index, db.Vector,
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	if s.engine != nil {
+		if err := onDefaultConnection(ctx, ix); err != nil {
+			return nil, nil, nil, err
+		}
+	}
 	errs := slices.Clone(b.errs)
 	if b.limited && b.limit < 1 {
 		errs = append(errs, fmt.Errorf("search: Limit takes a positive number of models, but the search of `%s` passed %d; pass at least 1, or remove Limit", ix.Model, b.limit))
