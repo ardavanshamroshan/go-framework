@@ -267,6 +267,17 @@ func TestRequestsShowTheirData(t *testing.T) {
 	}
 }
 
+func TestDataReturnsNilForIncompleteJSON(t *testing.T) {
+	req := &httpclienttest.Request{
+		Header: http.Header{"Content-Type": {"application/json"}},
+		Body:   []byte(`{"name":"Taylor","items":[`),
+	}
+
+	if got := req.Data(); got != nil {
+		t.Errorf("Data returned %#v for incomplete JSON, want nil", got)
+	}
+}
+
 func TestFailedAssertionsListTheRequests(t *testing.T) {
 	failing := &recorder{TB: t}
 	client := app(failing)

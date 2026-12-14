@@ -366,7 +366,9 @@ func (r *Request) Data() map[string]any {
 	}
 	if fields == nil {
 		var data map[string]any
-		_ = json.Unmarshal(r.Body, &data)
+		if err := json.Unmarshal(r.Body, &data); err != nil {
+			return nil
+		}
 		return data
 	}
 
