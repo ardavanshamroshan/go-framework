@@ -395,11 +395,16 @@ func TestAssertHeaderContainsChecksEveryValue(t *testing.T) {
 
 	webtest.New(t, handler).Get("/").
 		AssertHeaderContains("Vary", "Origin").
-		AssertHeaderContains("Vary", "Accept")
+		AssertHeaderContains("Vary", "Accept").
+		AssertHeaderContains("Vary", "")
 
 	wantFailures(t, func(t testing.TB) {
 		webtest.New(t, handler).Get("/").AssertHeaderContains("Vary", "Origin, Accept")
-	}, `want it to contain "Origin, Accept"`)
+		webtest.New(t, handler).Get("/").AssertHeaderContains("X-Missing", "")
+	},
+		`header Vary is ["Origin" "Accept"], want it to contain "Origin, Accept"`,
+		`header X-Missing is [], want it to contain ""`,
+	)
 }
 
 func TestCookieReturnsTheLastMatchingSetCookieInOneResponse(t *testing.T) {

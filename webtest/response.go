@@ -745,7 +745,7 @@ func (res *Response) AssertHeaderContains(key, text string) *Response {
 	res.t.Helper()
 
 	values := res.Header.Values(key)
-	if text != "" && !slices.ContainsFunc(values, func(value string) bool { return strings.Contains(value, text) }) {
+	if !slices.ContainsFunc(values, func(value string) bool { return strings.Contains(value, text) }) {
 		res.fail("header %s is %q, want it to contain %q", key, values, text)
 	}
 
