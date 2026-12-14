@@ -187,11 +187,6 @@ func (s *Searcher) syncMany(ctx context.Context, ix *index, keys []any) error {
 	return s.apply(ctx, ix, keys)
 }
 
-// onDefaultConnection returns an error unless ctx's queries run on the
-// application's database. The index holds that database's rows, one document
-// per key, and a queued sync reads them again from it, so rows of another
-// database would replace or remove the documents of other rows, or match
-// them in a search.
 func onDefaultConnection(ctx context.Context, ix *index) error {
 	app, ok := scope.Find[interface{ DB() *db.DB }](ctx)
 	if !ok || db.From(ctx).Pool() == app.DB().Pool() {
