@@ -489,6 +489,9 @@ func (d *Disk) URL(ctx context.Context, path string) (string, error) {
 		if !store.public || !d.serves(store) {
 			return "", fmt.Errorf("storage: the %s disk has no public URLs: %w", d.label(), errors.ErrUnsupported)
 		}
+		if !d.owns(store, path) {
+			return "", d.nested(path)
+		}
 
 		return d.urls.To(store.mount + "/" + escapePath(path)), nil
 	case *s3:
@@ -640,6 +643,9 @@ func (d *Disk) sign(ctx context.Context, store driver, path string, lifetime tim
 		if !d.serves(store) {
 			return SignedRequest{}, fmt.Errorf("storage: the %s disk has no mount, so it can't have temporary URLs: %w", d.label(), errors.ErrUnsupported)
 		}
+		if !d.owns(store, path) {
+			return SignedRequest{}, d.nested(path)
+		}
 		if method == http.MethodPut {
 			query.Set("operation", "upload")
 			if contentType := header.Get("Content-Type"); contentType != "" {
@@ -673,6 +679,23 @@ func (d *Disk) serves(store *local) bool {
 	}
 
 	return false
+}
+
+// owns reports whether a request for path beneath store's mount reaches
+// store, which it doesn't when another disk is mounted deeper at path.
+func (d *Disk) owns(store *local, path string) bool {
+	target := store.mount + "/" + path
+	for _, opened := range d.disks.named {
+		if other, ok := opened.(*local); ok && len(other.mount) > len(store.mount) && strings.HasPrefix(target, other.mount+"/") {
+			return false
+		}
+	}
+
+	return true
+}
+
+func (d *Disk) nested(path string) error {
+	return fmt.Errorf("storage: %s on the %s disk is beneath another disk's mount, so it has no URL: %w", path, d.label(), errors.ErrUnsupported)
 }
 
 func (d *Disk) label() string {
