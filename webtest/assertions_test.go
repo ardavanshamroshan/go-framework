@@ -387,6 +387,21 @@ func TestTheHeaderAssertionsReadTheHeaders(t *testing.T) {
 	)
 }
 
+func TestAssertHeaderContainsChecksEveryValue(t *testing.T) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Add("Vary", "Origin")
+		w.Header().Add("Vary", "Accept")
+	})
+
+	webtest.New(t, handler).Get("/").
+		AssertHeaderContains("Vary", "Origin").
+		AssertHeaderContains("Vary", "Accept")
+
+	wantFailures(t, func(t testing.TB) {
+		webtest.New(t, handler).Get("/").AssertHeaderContains("Vary", "Origin, Accept")
+	}, `want it to contain "Origin, Accept"`)
+}
+
 func TestCookieReturnsTheLastMatchingSetCookieInOneResponse(t *testing.T) {
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.SetCookie(w, &http.Cookie{Name: "theme", Value: "light"})
