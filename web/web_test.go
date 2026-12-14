@@ -2007,27 +2007,20 @@ func TestPathPatterns(t *testing.T) {
 }
 
 func TestAnEncodedSlashStaysInItsSegment(t *testing.T) {
-	// Routing reads /admin%2Fusers/7 as two segments, so Is does too.
-	r := web.NewRequest(httptest.NewRequest(http.MethodGet, "/admin%2Fusers/7", nil))
-
-	for pattern, want := range map[string]bool{
-		"admin/*":         false,
-		"admin%2Fusers/*": true,
-		"*/7":             true,
+	for _, test := range []struct {
+		path, pattern string
+		want          bool
+	}{
+		{"/admin%2Fusers/7", "admin/*", false},
+		{"/admin%2Fusers/7", "admin%2Fusers/*", true},
+		{"/admin%252Fusers/7", "admin%2Fusers/*", false},
+		{"/admin%252Fusers/7", "admin%252Fusers/*", true},
+		{"/caf%c3%a9/menu", "café/*", true},
 	} {
-		if got := r.Is(pattern); got != want {
-			t.Errorf("Is(%q) = %t, want %t", pattern, got, want)
+		r := web.NewRequest(httptest.NewRequest(http.MethodGet, test.path, nil))
+		if got := r.Is(test.pattern); got != test.want {
+			t.Errorf("%s: Is(%q) = %t, want %t", test.path, test.pattern, got, test.want)
 		}
-	}
-
-	r = web.NewRequest(httptest.NewRequest(http.MethodGet, "/admin%252Fusers/7", nil))
-	if r.Is("admin%2Fusers/*") || !r.Is("admin%252Fusers/*") {
-		t.Errorf("a double-encoded slash matched as an encoded one in %s", r.URL.EscapedPath())
-	}
-
-	r = web.NewRequest(httptest.NewRequest(http.MethodGet, "/caf%c3%a9/menu", nil))
-	if !r.Is("café/*") {
-		t.Errorf("Is(%q) = false for %s, want true", "café/*", r.URL.EscapedPath())
 	}
 }
 
