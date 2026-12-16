@@ -18,7 +18,8 @@ import (
 // For tables backed by a model, use [go.laravel.com/model.Unique] instead.
 //
 // The query runs against the database connection attached to the validation
-// context (which r.Validate sets to the request). Comparisons use the column's
+// context (which r.Validate sets to the request), on its primary writer even
+// when the connection has read replicas. Comparisons use the column's
 // database collation, so a case-insensitive MySQL column treats
 // "Taylor@example.com" and "taylor@example.com" as equal, while PostgreSQL
 // compares strings strictly by default.
