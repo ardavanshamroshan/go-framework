@@ -219,7 +219,7 @@ func (l lookup) check(ctx context.Context, f validation.Field, rule string, fail
 	for _, filter := range l.filters {
 		q = q.WhereGroup(filter)
 	}
-	found, err := q.Exists(ctx)
+	found, err := q.Exists(db.Writer(ctx))
 	if err != nil || found != failIfFound {
 		return err
 	}
