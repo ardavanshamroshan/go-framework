@@ -48,6 +48,36 @@ type sparseArrayForm struct {
 	Items [2]sparseArrayItem `json:"items"`
 }
 
+type confirmedListForm struct {
+	Emails []string `json:"emails" transform:"lowercase"`
+}
+
+func (f *confirmedListForm) Rules() validation.Rules {
+	return validation.For(f, rule.Field(&f.Emails, rule.Confirmed))
+}
+
+func TestConfirmedMatchesTheSubmittedListIndexes(t *testing.T) {
+	c := validateClient[confirmedListForm](t)
+
+	// Removing a row leaves a gap in both sets of form fields.
+	form := url.Values{
+		"emails[2]":               {"Alice@example.com"},
+		"emails[10]":              {"Bob@example.com"},
+		"emails_confirmation[2]":  {"alice@example.com"},
+		"emails_confirmation[10]": {"bob@example.com"},
+	}
+	c.Post("/", form).AssertNoContent()
+
+	form.Set("emails_confirmation[10]", "other@example.com")
+	c.Post("/", form).AssertStatus(http.StatusUnprocessableEntity).AssertInvalid("emails")
+
+	form.Del("emails_confirmation[10]")
+	c.Post("/", form).AssertStatus(http.StatusUnprocessableEntity).AssertInvalid("emails")
+
+	form.Set("emails_confirmation[11]", "bob@example.com")
+	c.Post("/", form).AssertStatus(http.StatusUnprocessableEntity).AssertInvalid("emails")
+}
+
 type fixedArrayRulesForm struct {
 	Codes [3]int  `json:"codes"`
 	Ptrs  [3]*int `json:"ptrs"`

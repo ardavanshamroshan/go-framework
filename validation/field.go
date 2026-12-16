@@ -565,8 +565,39 @@ func (f Field) Other(path string) Field {
 // checked by [go.laravel.com/validation/rule.Confirmed]. When the confirmation
 // field is not declared on the target struct, it applies this field's
 // transform tag so transformed fields match confirmations submitted with the
-// original casing.
+// original casing. For slices, it puts matching form indexes in binding order.
 func (f Field) Confirmation() Field {
+	other := f.transformedConfirmation()
+	values, ok := other.Value.(map[string]any)
+	if !ok || other.typ != nil || f.typ == nil || f.typ.Kind() != reflect.Slice {
+		return other
+	}
+
+	// Binding compacts sparse form indexes into a slice, but an undeclared
+	// confirmation still has the original keys. Only pair the same rows.
+	raw, _ := lookupSegments(f.Input(), f.pathSegments())
+	submitted, ok := raw.(map[string]any)
+	if !ok || len(submitted) != len(values) {
+		return other
+	}
+	keys := keysOf(submitted)
+	if !allIndexKeys(keys) {
+		return other
+	}
+	list := make([]any, len(keys))
+	for i, key := range keys {
+		value, ok := values[key]
+		if !ok {
+			return other
+		}
+		list[i] = value
+	}
+	other.Value = list
+
+	return other
+}
+
+func (f Field) transformedConfirmation() Field {
 	other := f.Other(f.Name() + "_confirmation")
 	if f.transform != "" && other.Present && other.typ == nil {
 		if f.run != nil {
