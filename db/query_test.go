@@ -397,6 +397,22 @@ func TestJSONPathsReadCompareAndWriteDocuments(t *testing.T) {
 			t.Errorf("after Update, names differ (-want +got):\n%s", diff)
 		}
 
+		// An expression that returns SQL NULL should set just its key to JSON null.
+		_, err = settings.Update(ctx, db.Values{
+			"options->nickname": db.Raw("nullif(name, ?)", "otwell"),
+			"options->size":     6,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		nulls := settings.WhereJSONContainsKey("options->nickname").WhereNull("options->nickname")
+		if diff := cmp.Diff([]string{"otwell"}, names(nulls.WhereEq("options->theme", "dark").WhereEq("options->size", 6))); diff != "" {
+			t.Errorf("after writing a null expression, names differ (-want +got):\n%s", diff)
+		}
+		if diff := cmp.Diff([]string{"abigail"}, names(settings.WhereEq("options->nickname", "abigail"))); diff != "" {
+			t.Errorf("after writing a non-null expression, names differ (-want +got):\n%s", diff)
+		}
+
 		err = settings.Insert(ctx,
 			db.Values{"name": "null", "options": nil},
 			db.Values{"name": "empty", "options": "{}"},
