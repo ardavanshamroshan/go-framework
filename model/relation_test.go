@@ -1300,6 +1300,67 @@ func TestRelatedAndWhereBelongsToNeverMatchNullKeys(t *testing.T) {
 	})
 }
 
+func TestSyncLocksItsParentEvenWithoutLinks(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		if conn.Dialect() == db.SQLite {
+			t.Skip("SQLite runs one writer at a time")
+		}
+		ctx := conn.Context(t.Context())
+		b := related(t, conn)
+		err := db.Transaction(ctx, func(tx context.Context) error {
+			if _, err := model.Sync(tx, &b.second, "tags", []int64{b.golang.ID}); err != nil {
+				return err
+			}
+
+			// Probe the locks from another connection before the sync commits.
+			articles := model.Query[Article]().LockForUpdate().NoWait()
+			if _, err := articles.Find(ctx, b.hello.ID); err != nil {
+				return err
+			}
+			if _, err := articles.Find(ctx, b.second.ID); db.FailureOf(err) != db.LockTimeout {
+				t.Errorf("locking the article being synced returned %v, want LockTimeout", err)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestSyncReadsLinksCommittedAfterAnEarlierRead(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		if conn.Dialect() == db.SQLite {
+			t.Skip("SQLite runs one writer at a time")
+		}
+		ctx := conn.Context(t.Context())
+		b := related(t, conn)
+		for _, relation := range []string{"tags", "pinned_tags"} {
+			err := db.Transaction(ctx, func(tx context.Context) error {
+				// Establish a snapshot before the other request adds a tag.
+				if _, err := model.Query[Article]().Find(tx, b.second.ID); err != nil {
+					return err
+				}
+				links := map[int64]db.Values{b.golang.ID: {"pinned": true}}
+				if _, err := model.SyncWith(ctx, &b.second, "tags", links); err != nil {
+					return err
+				}
+				changes, err := model.Sync(tx, &b.second, relation, []int64{})
+				if err == nil && !slices.Equal(changes.Detached, []int64{b.golang.ID}) {
+					t.Errorf("Sync(%s) changed %+v, want go detached", relation, changes)
+				}
+				return err
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n, err := model.Related[Tag](&b.second, "tags").Count(ctx); err != nil || n != 0 {
+				t.Fatalf("after Sync(%s) got %d tags (%v), want none", relation, n, err)
+			}
+		}
+	})
+}
+
 func TestAttachDetachAndSyncWriteJoinRows(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
 		ctx := conn.Context(t.Context())

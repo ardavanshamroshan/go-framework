@@ -313,11 +313,26 @@ func relink[T, K any](ctx context.Context, m *T, relation, operation string, cha
 func (j join) relink[K any](ctx context.Context, change func(linked []K) Changes[K], values func(K) db.Values) (Changes[K], error) {
 	var changes Changes[K]
 	err := db.Transaction(ctx, func(ctx context.Context) error {
+		// Lock the parent even when there are no join rows to lock.
+		// SQLite already serializes writers.
+		dialect := db.From(ctx).Dialect()
+		if dialect != db.SQLite {
+			parent := db.Table(j.parent.table).WhereEq(j.parent.key.Column, j.key)
+			if _, err := parent.LockForUpdate().Exists(ctx); err != nil {
+				return err
+			}
+		}
+
+		// On MySQL both reads need locks to see links committed after
+		// an outer transaction took its snapshot.
+		if j.scoped != nil && (dialect == db.MySQL || dialect == db.MariaDB) {
+			j.scoped = j.scoped.LockForUpdate()
+		}
 		rows, err := j.held(ctx)
 		if err != nil {
 			return err
 		}
-		linked, err := rows.OrderBy(j.relatedColumn).Pluck[K](ctx, j.relatedColumn)
+		linked, err := rows.OrderBy(j.relatedColumn).LockForUpdate().Pluck[K](ctx, j.relatedColumn)
 		if err != nil {
 			return err
 		}
@@ -350,6 +365,7 @@ func (j join) relink[K any](ctx context.Context, change func(linked []K) Changes
 // or morphed_by_many relationship.
 type join struct {
 	table, parentColumn, relatedColumn string
+	parent                             *schema
 	// key is the model's key, which its join rows hold.
 	key any
 	// morphColumn is a polymorphic join table's type column, and morph the
@@ -372,7 +388,7 @@ type join struct {
 // the parent model whose key is given. When r's element type holds a join
 // row with CreatedAt or UpdatedAt fields, its writes set those columns.
 func (r *relation) joinFor(parent, related *schema, key any) join {
-	j := join{table: r.joinTable(parent, related), parentColumn: r.parentColumnFor(parent), relatedColumn: r.relatedColumnFor(related), key: key, related: related}
+	j := join{table: r.joinTable(parent, related), parentColumn: r.parentColumnFor(parent), relatedColumn: r.relatedColumnFor(related), key: key, parent: parent, related: related}
 	j.morphColumn, j.morph = r.joinMorph(parent, related)
 	if related.join == nil {
 		return j
