@@ -712,14 +712,15 @@ func (s *schema) has(q *db.Query, path []string, exists bool, query constraint, 
 	related := schemaFor(r.related)
 	k := r.keys(s, related)
 
-	sub := r.rows(s, related, nil)
+	sub := r.rows(s, related, nil).LimitPer(k.remote)
 	switch {
 	case len(path) > 1:
 		sub = related.has(sub, path[1:], true, query, of)
 	case query != nil:
 		sub, _ = query(sub)
 	}
-	sub = existsSubquery(s.table+"."+k.local, sub.Reselect(k.remote+" as laravel_key").Reorder())
+	rows, key, _ := r.aggregatedRows(s, related, sub, "*")
+	sub = existsSubquery(s.table+"."+k.local, rows.Select(key+" as laravel_key"))
 	if exists {
 		return q.WhereExists(sub)
 	}
@@ -974,12 +975,13 @@ func (s *schema) hasCount(q *db.Query, path []string, operator string, count int
 	}
 
 	k := r.keys(s, related)
-	sub := r.rows(s, related, nil)
+	sub := r.rows(s, related, nil).LimitPer(k.remote)
 	if query != nil {
 		sub, _ = query(sub)
 	}
 	local := s.table + "." + k.local
-	keyed := sub.Reselect(k.remote + " as laravel_key").Reorder()
+	rows, key, _ := r.aggregatedRows(s, related, sub, "*")
+	keyed := rows.Select(key + " as laravel_key")
 	// A count condition that only zero meets matches the same rows as
 	// DoesntHave, and one that every count but zero meets the same rows as
 	// Has, so neither groups the related rows.
@@ -990,8 +992,7 @@ func (s *schema) hasCount(q *db.Query, path []string, operator string, count int
 		return q.WhereExists(existsSubquery(local, keyed))
 	}
 
-	rows, key, _ := r.aggregatedRows(s, related, sub.WhereNotNull(k.remote), "*")
-	counted := rows.GroupBy(key)
+	counted := rows.WhereNotNull(key).GroupBy(key)
 	// A model without related rows has none in the subquery's groups, so
 	// when zero compares, the condition keeps the models outside the groups
 	// whose count doesn't.
@@ -1006,10 +1007,11 @@ func (s *schema) hasCount(q *db.Query, path []string, operator string, count int
 // aggregatedRows returns a query of q's rows, the related rows of r, for an
 // aggregate of column to read, with the key to group them by, which matches
 // each row with its parent, and the name the rows give column. The rows of a
-// distinct q come from a subquery, so the aggregate reads each one once.
+// distinct or limited q come from a subquery, so the aggregate reads only the
+// rows that q keeps.
 func (r *relation) aggregatedRows(parent, related *schema, q *db.Query, column string) (rows *db.Query, key, value string) {
 	remote := r.keys(parent, related).remote
-	if !queryarg.Distinct(q) {
+	if !queryarg.DropsRows(q) {
 		return q.Reselect().Reorder(), remote, column
 	}
 

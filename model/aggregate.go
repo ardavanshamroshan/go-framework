@@ -472,7 +472,7 @@ func (s *schema) loadAggregate(ctx context.Context, models []reflect.Value, a ag
 				if !counts {
 					fn, column = a.fn, related.column(a.column)
 				}
-				q = r.rows(s, related, keys).WhereIn(k.remote, keys)
+				q = r.rows(s, related, keys).WhereIn(k.remote, keys).LimitPer(k.remote)
 				if a.query != nil {
 					q, _ = a.query(q)
 				}

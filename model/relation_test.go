@@ -655,6 +655,71 @@ func TestHasFiltersByRelatedModels(t *testing.T) {
 	})
 }
 
+func TestALimitInARelationshipFilterAppliesToEachParent(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		related(t, conn)
+
+		latest := func(q *model.Builder[Article]) *model.Builder[Article] { return q.Latest("id").Limit(1) }
+		second := func(q *model.Builder[Article]) *model.Builder[Article] { return q.OrderBy("id").Offset(1) }
+		secondDistinct := func(q *model.Builder[Article]) *model.Builder[Article] { return second(q).Distinct() }
+		secondComment := func(q *model.Builder[Comment]) *model.Builder[Comment] { return q.OrderBy("id").Offset(1) }
+
+		for name, c := range map[string]struct {
+			query *model.Builder[User]
+			want  []string
+		}{
+			"required latest":           {model.Query[User]().WithRequiredWhere("articles", latest), []string{"Abigail", "Taylor"}},
+			"has latest":                {model.Query[User]().HasWhere("articles", latest), []string{"Abigail", "Taylor"}},
+			"has second":                {model.Query[User]().HasWhere("articles", second), []string{"Taylor"}},
+			"has second distinct":       {model.Query[User]().HasWhere("articles", secondDistinct), []string{"Taylor"}},
+			"nested has second":         {model.Query[User]().HasWhere("articles.comments", secondComment), []string{"Taylor"}},
+			"doesn't have latest":       {model.Query[User]().DoesntHaveWhere("articles", latest), []string{"Nuno"}},
+			"has one or more latest":    {model.Query[User]().HasCountWhere("articles", ">=", 1, latest), []string{"Abigail", "Taylor"}},
+			"has two or more latest":    {model.Query[User]().HasCountWhere("articles", ">=", 2, latest), []string{}},
+			"has fewer than two latest": {model.Query[User]().HasCountWhere("articles", "<", 2, latest), []string{"Abigail", "Nuno", "Taylor"}},
+			"nested has two after one":  {model.Query[User]().HasCountWhere("articles.comments", "=", 2, secondComment), []string{"Taylor"}},
+		} {
+			users, err := c.query.Get(ctx)
+			if err != nil {
+				t.Errorf("%s: %v", name, err)
+				continue
+			}
+			if diff := cmp.Diff(c.want, names(users, userName)); diff != "" {
+				t.Errorf("%s: users differ (-want +got):\n%s", name, diff)
+			}
+		}
+
+		users, err := model.Query[User]().WithCountWhere("articles", latest).OrderBy("id").Get(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := []int{users[0].ArticlesCount, users[1].ArticlesCount, users[2].ArticlesCount}; !slices.Equal(got, []int{1, 1, 0}) {
+			t.Errorf("the users' latest article counts are %v, want [1 1 0]", got)
+		}
+
+		conn, b := morphed(t, conn)
+		ctx = conn.Context(t.Context())
+		if err := model.CreateRelated(ctx, &b.outro, &Remark{Body: "Last"}, "remarks"); err != nil {
+			t.Fatal(err)
+		}
+		remarks, err := model.Query[Remark]().
+			WithRequiredWhere("commentable", func(q *model.Builder[Episode]) *model.Builder[Episode] { return q.OrderBy("id").Limit(1) }).
+			Get(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]string{"First", "Last", "Second"}, names(remarks, remarkBody)); diff != "" {
+			t.Errorf("the remarks on an episode differ (-want +got):\n%s", diff)
+		}
+		for _, remark := range remarks {
+			if remark.Commentable == nil {
+				t.Errorf("%s was loaded without its episode", remark.Body)
+			}
+		}
+	})
+}
+
 func TestFilteredRelationshipsHoldTheRowsTheirScopeKeeps(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
 		ctx := conn.Context(t.Context())
