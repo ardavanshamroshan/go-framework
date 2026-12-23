@@ -1011,8 +1011,15 @@ func (s *schema) hasCount(q *db.Query, path []string, operator string, count int
 // rows that q keeps.
 func (r *relation) aggregatedRows(parent, related *schema, q *db.Query, column string) (rows *db.Query, key, value string) {
 	remote := r.keys(parent, related).remote
-	if !queryarg.DropsRows(q) {
-		return q.Reselect().Reorder(), remote, column
+	distinct, limited, partitioned := queryarg.RowSelection(q)
+	if !limited {
+		q = q.Reorder()
+		if !distinct {
+			return q.Reselect(), remote, column
+		}
+	} else if !partitioned {
+		// Keep the query's order and apply its limit to each parent.
+		q = q.LimitPer(remote)
 	}
 
 	columns := []string{related.table + "." + related.key.Column, remote + " as laravel_parent"}
@@ -1022,7 +1029,7 @@ func (r *relation) aggregatedRows(parent, related *schema, q *db.Query, column s
 		column = "laravel_value"
 	}
 
-	return db.TableSub(q.Reselect(columns...).Reorder(), "laravel_related"), "laravel_parent", column
+	return db.TableSub(q.Reselect(columns...), "laravel_related"), "laravel_parent", column
 }
 
 // OrderByCount sorts models by their related row count on relation in

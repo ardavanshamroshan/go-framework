@@ -663,6 +663,7 @@ func TestALimitInARelationshipFilterAppliesToEachParent(t *testing.T) {
 		latest := func(q *model.Builder[Article]) *model.Builder[Article] { return q.Latest("id").Limit(1) }
 		second := func(q *model.Builder[Article]) *model.Builder[Article] { return q.OrderBy("id").Offset(1) }
 		secondDistinct := func(q *model.Builder[Article]) *model.Builder[Article] { return second(q).Distinct() }
+		perEmail := func(q *model.Builder[Article]) *model.Builder[Article] { return latest(q).LimitPer("author_email") }
 		secondComment := func(q *model.Builder[Comment]) *model.Builder[Comment] { return q.OrderBy("id").Offset(1) }
 
 		for name, c := range map[string]struct {
@@ -677,6 +678,7 @@ func TestALimitInARelationshipFilterAppliesToEachParent(t *testing.T) {
 			"doesn't have latest":       {model.Query[User]().DoesntHaveWhere("articles", latest), []string{"Nuno"}},
 			"has one or more latest":    {model.Query[User]().HasCountWhere("articles", ">=", 1, latest), []string{"Abigail", "Taylor"}},
 			"has two or more latest":    {model.Query[User]().HasCountWhere("articles", ">=", 2, latest), []string{}},
+			"has two, one per email":    {model.Query[User]().HasCountWhere("articles", "=", 2, perEmail), []string{"Taylor"}},
 			"has fewer than two latest": {model.Query[User]().HasCountWhere("articles", "<", 2, latest), []string{"Abigail", "Nuno", "Taylor"}},
 			"nested has two after one":  {model.Query[User]().HasCountWhere("articles.comments", "=", 2, secondComment), []string{"Taylor"}},
 		} {
@@ -2553,15 +2555,62 @@ func (Article) Recent(q *model.Builder[Article]) *model.Builder[Article] {
 	return q.Latest("id")
 }
 
+func (Article) TwoNewest(q *model.Builder[Article]) *model.Builder[Article] {
+	return q.Latest("id").Limit(2)
+}
+
 type orderedArticlesUser struct {
 	ID             int64     `json:"id"`
 	Name           string    `json:"name"`
 	RecentArticles []Article `model:"has_many,foreign_key=user_id,scope=Recent"`
+	Newest         []Article `model:"has_many,foreign_key=user_id,scope=TwoNewest"`
+	NewestCount    int       `model:"count"`
+	NewestVotes    int64     `model:"sum=newest.votes"`
 }
 
 func (orderedArticlesUser) TableName() string { return "modeltest_users" }
 
 func orderedUserName(u orderedArticlesUser) string { return u.Name }
+
+func TestRelationshipSumsAndOrderingRespectTheLimitPerParent(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		b := related(t, conn)
+		// Taylor's newest two articles have fewer votes than Abigail's one,
+		// even though Taylor's older articles have 60 votes between them.
+		if err := model.CreateMany(ctx, []Article{
+			{UserID: b.taylor.ID, Title: "Third", Votes: 1},
+			{UserID: b.taylor.ID, Title: "Fourth", Votes: 2},
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		query := model.Query[orderedArticlesUser]()
+		users, err := query.WithCount("newest").
+			WithSum("newest", "votes").
+			OrderBySumDesc("newest", "votes").
+			OrderBy("id").Get(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []orderedArticlesUser{
+			{ID: b.abigail.ID, Name: "Abigail", NewestCount: 1, NewestVotes: 5},
+			{ID: b.taylor.ID, Name: "Taylor", NewestCount: 2, NewestVotes: 3},
+			{ID: b.nuno.ID, Name: "Nuno"},
+		}
+		if diff := cmp.Diff(want, users); diff != "" {
+			t.Errorf("users by newest votes (-want +got):\n%s", diff)
+		}
+
+		users, err = query.OrderByCount("newest").OrderBy("id").Get(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]string{"Nuno", "Abigail", "Taylor"}, titlesOf(users, orderedUserName)); diff != "" {
+			t.Errorf("users by article count (-want +got):\n%s", diff)
+		}
+	})
+}
 
 func TestGroupedRelationQueriesIgnoreOrderBy(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {

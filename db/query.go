@@ -266,9 +266,9 @@ func (q *Query) Distinct() *Query {
 }
 
 func init() {
-	queryarg.DropsRows = func(query any) bool {
+	queryarg.RowSelection = func(query any) (bool, bool, bool) {
 		q := query.(*Query)
-		return q.distinct || q.hasLimit || q.offset > 0
+		return q.distinct, q.hasLimit || q.offset > 0, q.limitPer != ""
 	}
 }
 
