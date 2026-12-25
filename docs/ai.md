@@ -1339,6 +1339,14 @@ type RefundInput struct {
 
 var IssueRefund = ai.Function("issue_refund", "Issue a refund for an order.",
 	func(ctx context.Context, in RefundInput) (map[string]any, error) {
+		order, err := model.Find[models.Order](ctx, in.OrderID)
+		if err != nil {
+			return nil, err
+		}
+		if err := auth.Authorize(ctx, policies.RefundOrder(&order)); err != nil {
+			return nil, err
+		}
+
 		return processRefund(ctx, in.OrderID, in.Amount)
 	},
 ).NeedsApprovalWhen(func(ctx context.Context, in RefundInput) (bool, error) {
@@ -1347,6 +1355,8 @@ var IssueRefund = ai.Function("issue_refund", "Issue a refund for an order.",
 ```
 
 Laravel re-evaluates approval predicates after `RepairToolCall` runs, so repaired arguments can never bypass a conditional approval check.
+
+Approving a tool call doesn't check that the user is allowed to perform the action, so authorize the action inside the tool, as you would in a route handler. In this example, the `RefundOrder` policy decides whether the user may refund the order. To learn more about writing policies, check out the [authorization guide](authorization.md#writing-policies).
 
 <a name="inspecting-and-resuming-approvals"></a>
 ### Inspecting and resuming approvals
@@ -1368,7 +1378,7 @@ if res.AwaitingApproval() {
 }
 ```
 
-Build decisions with `ai.Approve(callID)`, `ai.ApproveWith(callID, editedArgs)`, `ai.Deny(callID, reason)`, and `ai.AlwaysApprove(callID)`, or bind `ai.Decisions` directly from request JSON (accepting a single decision object or an array of `ai.ApprovalDecision`):
+Build decisions with `ai.Approve(callID)`, `ai.ApproveWith(callID, editedArgs)`, `ai.Deny(callID, reason)`, and `ai.AlwaysApprove(callID)`:
 
 ```go
 decisions := ai.Approve(callID)
@@ -1417,11 +1427,11 @@ func StartRefundChat(r *web.Request) *web.Response {
 }
 ```
 
-Next, add a second route that accepts the user's decisions for the paused conversation. Because `ai.Decisions` implements JSON unmarshaling, you can validate it directly from the request body and pass it to `agent.Resume(conversationID, decisions, owner)` to execute approved tools and continue the agent loop:
+Next, add a second route that accepts the user's decisions for the paused conversation. Read whether the user approved each call, build the `ai.Decisions`, and pass them to `agent.Resume(conversationID, decisions, owner)` to execute approved tools and continue the agent loop:
 
 ```go
 type DecideRefundInput struct {
-	Decisions ai.Decisions `json:"decisions"`
+	Decisions map[string]bool `json:"decisions"`
 }
 
 func (f *DecideRefundInput) Rules() validation.Rules {
@@ -1436,11 +1446,20 @@ func DecideRefund(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	decisions := ai.NewDecisions()
+	for callID, approved := range in.Decisions {
+		if approved {
+			decisions = decisions.Approve(callID)
+		} else {
+			decisions = decisions.Deny(callID, "The user declined.")
+		}
+	}
+
 	convID := ai.ConversationID(r.PathValue("conversation"))
 
 	res, err := BillingAgent.Resume(
 		convID,
-		in.Decisions,
+		decisions,
 		ai.OwnerFromContext(r),
 	).Run(r)
 	if err != nil {
@@ -1451,28 +1470,21 @@ func DecideRefund(r *web.Request) *web.Response {
 }
 ```
 
-When `res.Response()` returns `awaiting_approval`, your frontend renders the pending calls and posts the user's choices back to the decision endpoint:
+When `res.Response()` returns `awaiting_approval`, your frontend renders the pending calls and posts the user's choices back to the decision endpoint, with `true` or `false` for each tool call ID:
 
 ```json
 {
-	"decisions": [
-		{
-			"call_id": "call_abc",
-			"action": "approve"
-		},
-		{
-			"call_id": "call_def",
-			"action": "deny",
-			"reason": "Order is past the 30-day refund window."
-		}
-	]
+	"decisions": {
+		"call_abc": true,
+		"call_def": false
+	}
 }
 ```
 
 For stateless flows without conversation tables, bind `approval_token` into an `ai.ApprovalToken` field (or call `ai.ParseApprovalToken(raw)`) and resume with `agent.ContinueWith(token, decisions).Run(r)`:
 
 ```go
-res, err := BillingAgent.ContinueWith(in.ApprovalToken, in.Decisions).Run(r)
+res, err := BillingAgent.ContinueWith(in.ApprovalToken, decisions).Run(r)
 ```
 
 <a name="combining-approvals-with-workflows"></a>
@@ -1545,7 +1557,7 @@ func ApproveRefund(r *web.Request) *web.Response {
 }
 ```
 
-Because a wait token is an identifier rather than a secret, protect the approval route with [authorization](authorization.md) or a [signed URL](urls.md#signed-urls). Once `workflow.Resume` delivers the decision, Laravel wakes the workflow, replays the stored `"propose"` result without calling the model again, and runs `"complete"` to finish the agent turn. If your tools read `auth.ID(ctx)`, store the user's ID on the workflow struct and attach it inside each step with `auth.WithUser`.
+Because a wait token is an identifier rather than a secret, protect the approval route with [authorization](authorization.md) or a [signed URL](urls.md#signed-urls). Once `workflow.Resume` delivers the decision, Laravel wakes the workflow, replays the stored `"propose"` result without calling the model again, and runs `"complete"` to finish the agent turn. Because `issue_refund` authorizes the logged-in user, store the user's ID on the workflow struct and attach it inside each step with `auth.WithUser`.
 
 <a name="images"></a>
 ## Images
