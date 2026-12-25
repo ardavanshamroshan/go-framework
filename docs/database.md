@@ -139,6 +139,8 @@ func configure(cfg *config.Config, env *config.Env) {
 }
 ```
 
+Don't use `Init` for session settings behind a transaction-mode pooler (such as PgBouncer, Neon, or Laravel Cloud Serverless Postgres), because pooled connections are shared across transactions. Configure the setting on the database role instead (`alter role app set search_path to app, public`), or connect using the direct URL.
+
 To run a query on a named connection, see [Using more than one database](#using-more-than-one-database).
 
 > [!NOTE]
