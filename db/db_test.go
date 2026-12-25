@@ -1791,10 +1791,11 @@ func TestToSQLWritesEachDialect(t *testing.T) {
 	cases := []struct {
 		url  string
 		want string
+		args []any
 	}{
-		{"postgres://postgres@127.0.0.1/app", `select "u"."name" from "users" as "u" where "u"."votes" > $1 and "u"."email" like $2 order by "u"."name" asc limit 10 offset 5 for update`},
-		{"mysql://root@127.0.0.1/app", "select `u`.`name` from `users` as `u` where `u`.`votes` > ? and `u`.`email` like ? order by `u`.`name` asc limit 10 offset 5 for update"},
-		{"sqlite::memory:", `select "u"."name" from "users" as "u" where "u"."votes" > ? and "u"."email" like ? order by "u"."name" asc limit 10 offset 5`},
+		{"postgres://postgres@127.0.0.1/app", `select "u"."name" from "users" as "u" where "u"."votes" > $1 and "u"."email" like $2 order by "u"."name" asc limit 10 offset $3 for update`, []any{100, "%@laravel.com", 5}},
+		{"mysql://root@127.0.0.1/app", "select `u`.`name` from `users` as `u` where `u`.`votes` > ? and `u`.`email` like ? order by `u`.`name` asc limit 10 offset 5 for update", []any{100, "%@laravel.com"}},
+		{"sqlite::memory:", `select "u"."name" from "users" as "u" where "u"."votes" > ? and "u"."email" like ? order by "u"."name" asc limit 10 offset 5`, []any{100, "%@laravel.com"}},
 	}
 
 	for _, c := range cases {
@@ -1817,10 +1818,48 @@ func TestToSQLWritesEachDialect(t *testing.T) {
 		if sql != c.want {
 			t.Errorf("%s:\ngot  %s\nwant %s", conn.Dialect(), sql, c.want)
 		}
-		if diff := cmp.Diff([]any{100, "%@laravel.com"}, args); diff != "" {
+		if diff := cmp.Diff(c.args, args); diff != "" {
 			t.Errorf("args differ (-want +got):\n%s", diff)
 		}
 		_ = conn.Close()
+	}
+}
+
+func TestPagesShareAStatementOnPostgres(t *testing.T) {
+	conn, err := db.Open(db.Config{URL: "postgres://postgres@127.0.0.1/app"}, drivers...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+
+	users := db.Table("users").On(conn).Select("id").Where("votes", ">", 100)
+	cases := []struct {
+		query *db.Query
+		want  string
+	}{
+		{users.OrderBy("id").Limit(15), `select "id" from "users" where "votes" > $1 order by "id" asc limit 15`},
+		{users.OrderBy("id").Offset(30), `select "id" from "users" where "votes" > $1 order by "id" asc offset $2`},
+		{
+			users.Limit(5).Offset(10).Union(db.Table("admins").Select("id").Where("level", "=", 2)).OrderBy("id"),
+			`(select "id" from "users" where "votes" > $1) union (select "id" from "admins" where "level" = $2) order by "id" asc limit 5 offset $3`,
+		},
+	}
+	for _, c := range cases {
+		if sql, _, err := c.query.ToSQL(t.Context()); err != nil || sql != c.want {
+			t.Errorf("got  %s (%v)\nwant %s", sql, err, c.want)
+		}
+	}
+
+	second, args, err := users.OrderBy("id").Limit(15).Offset(15).ToSQL(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	third, _, err := users.OrderBy("id").Limit(15).Offset(30).ToSQL(t.Context())
+	if err != nil || second != third {
+		t.Errorf("the pages ran different statements (%v):\n%s\n%s", err, second, third)
+	}
+	if diff := cmp.Diff([]any{100, 15}, args); diff != "" {
+		t.Errorf("args differ (-want +got):\n%s", diff)
 	}
 }
 

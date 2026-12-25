@@ -50,7 +50,7 @@ func (q *Query) compileSelect(conn *DB) (string, []any, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	q.writeLimit(&sb, d)
+	args = q.writeLimit(&sb, args, d)
 	q.writeLock(&sb, d)
 
 	return sb.String(), args, nil
@@ -95,8 +95,13 @@ func (q *Query) compileUnion(conn *DB) (string, []any, error) {
 		args = append(args, memberArgs...)
 	}
 	order, args, err := orderSQL(conn, unionOrders(q.orders), nil, args)
+	if err != nil {
+		return "", nil, err
+	}
+	var limit strings.Builder
+	args = q.writeLimit(&limit, args, d)
 
-	return sql + order + q.limitSQL(d), args, err
+	return sql + order + limit.String(), args, nil
 }
 
 // unionOrders returns orders with each column named without its table,
@@ -568,37 +573,33 @@ func writeJSONIn(sb *strings.Builder, args []any, conn *DB, c condition) ([]any,
 	return args, nil
 }
 
-func (q *Query) writeLimit(sb *strings.Builder, d Dialect) {
+// writeLimit writes the query's limit and offset, and returns args with the
+// values it binds. PostgreSQL binds the offset, so the pages of a query share a
+// prepared statement. The limit stays in the SQL, because it rarely changes and
+// PostgreSQL plans a limit it can see better. The other drivers don't keep
+// statements to share.
+func (q *Query) writeLimit(sb *strings.Builder, args []any, d Dialect) []any {
 	var numBuf [20]byte
 	switch {
-	case q.hasLimit && q.offset > 0:
-		sb.WriteString(" limit ")
-		sb.Write(strconv.AppendInt(numBuf[:0], int64(q.limit), 10))
-		sb.WriteString(" offset ")
-		sb.Write(strconv.AppendInt(numBuf[:0], int64(q.offset), 10))
 	case q.hasLimit:
 		sb.WriteString(" limit ")
 		sb.Write(strconv.AppendInt(numBuf[:0], int64(q.limit), 10))
 	case q.offset > 0 && d == SQLite:
-		sb.WriteString(" limit -1 offset ")
-		sb.Write(strconv.AppendInt(numBuf[:0], int64(q.offset), 10))
+		sb.WriteString(" limit -1")
 	case q.offset > 0 && (d == MySQL || d == MariaDB):
-		sb.WriteString(" limit 18446744073709551615 offset ")
-		sb.Write(strconv.AppendInt(numBuf[:0], int64(q.offset), 10))
-	case q.offset > 0:
+		sb.WriteString(" limit 18446744073709551615")
+	}
+	switch {
+	case q.offset <= 0:
+	case d == Postgres:
+		sb.WriteString(" offset ?")
+		args = append(args, q.offset)
+	default:
 		sb.WriteString(" offset ")
 		sb.Write(strconv.AppendInt(numBuf[:0], int64(q.offset), 10))
 	}
-}
 
-func (q *Query) limitSQL(d Dialect) string {
-	if !q.hasLimit && q.offset <= 0 {
-		return ""
-	}
-	var sb strings.Builder
-	q.writeLimit(&sb, d)
-
-	return sb.String()
+	return args
 }
 
 func (q *Query) writeLock(sb *strings.Builder, d Dialect) {
