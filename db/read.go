@@ -497,6 +497,16 @@ func writeConditions(sb *strings.Builder, args []any, conn *DB, conditions []con
 			continue
 		}
 
+		if d == Postgres && bindsArray(c) {
+			if c.op == "not in" {
+				sb.WriteString(" <> all(?)")
+			} else {
+				sb.WriteString(" = any(?)")
+			}
+			args = append(args, array(c.values))
+			continue
+		}
+
 		sb.WriteByte(' ')
 		sb.WriteString(c.op)
 		sb.WriteString(" (")
@@ -512,6 +522,21 @@ func writeConditions(sb *strings.Builder, args []any, conn *DB, conditions []con
 	}
 
 	return args, nil
+}
+
+// bindsArray reports whether PostgreSQL compares c, an IN, with one array
+// parameter, so that a list of any length is one prepared statement rather than
+// one for each length. A single value keeps its placeholder, which PostgreSQL
+// plans as column = $1, so an index can also put the rows in order.
+func bindsArray(c condition) bool {
+	return len(c.values) > 1 && !strings.Contains(c.column, "->") && !slices.ContainsFunc(c.values, func(value any) bool {
+		switch value.(type) {
+		case Expr, *Query, Vector, pendingVector:
+			return true
+		}
+
+		return false
+	})
 }
 
 // writeJSONIn writes an IN of [JSON] values as one comparison per value.
