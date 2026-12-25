@@ -317,7 +317,7 @@ func TestProxiesAreTrustedOnlyWhenListed(t *testing.T) {
 	trusted := laraveltest.New(t, laravel.Options{
 		Routes: scheme,
 		Middleware: func(m *laravel.Middleware, _ *config.Config) {
-			m.Proxies = []string{"*"}
+			m.TrustedProxies = []string{"*"}
 		},
 	}).WithHeader("X-Forwarded-Proto", "https")
 	trusted.Get("/scheme").AssertSee("https://")
@@ -326,6 +326,30 @@ func TestProxiesAreTrustedOnlyWhenListed(t *testing.T) {
 	cloud.App.Cloud = true
 	onCloud := laraveltest.New(t, laravel.Options{Routes: scheme, Config: cloud}).WithHeader("X-Forwarded-Proto", "https")
 	onCloud.Get("/scheme").AssertSee("https://")
+}
+
+func TestOnlyTheListedForwardedHeadersAreTrusted(t *testing.T) {
+	client := laraveltest.New(t, laravel.Options{
+		Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
+			route.Get("/visitor", func(r *web.Request) *web.Response {
+				return web.Text(r.IP() + " " + r.Root() + " " + r.Header.Get("X-Forwarded-Host"))
+			})
+		}},
+		Middleware: func(m *laravel.Middleware, _ *config.Config) {
+			m.TrustedProxies = []string{"*"}
+			m.TrustedHeaders = []string{"X-Forwarded-For", "x-forwarded-proto"}
+		},
+	})
+
+	visitor := client.
+		WithHeader("X-Forwarded-For", "203.0.113.7").
+		WithHeader("X-Forwarded-Proto", "https").
+		WithHeader("X-Forwarded-Host", "evil.example.com").
+		Get("http://shop.example.com/visitor").
+		Body
+	if want := "203.0.113.7 https://shop.example.com "; visitor != want {
+		t.Errorf("the visitor was %q, want %q", visitor, want)
+	}
 }
 
 func TestPublicFilesAreServedWhenNoRouteMatches(t *testing.T) {
@@ -436,9 +460,16 @@ func TestNewReportsWhatIsWrong(t *testing.T) {
 		{
 			name: "a proxy that isn't an address",
 			options: laravel.Options{Config: laraveltest.Config(), Middleware: func(m *laravel.Middleware, _ *config.Config) {
-				m.Proxies = []string{"load-balancer"}
+				m.TrustedProxies = []string{"load-balancer"}
 			}},
 			want: []string{"load-balancer"},
+		},
+		{
+			name: "a forwarded header that doesn't exist",
+			options: laravel.Options{Config: laraveltest.Config(), Middleware: func(m *laravel.Middleware, _ *config.Config) {
+				m.TrustedHeaders = []string{"X-Forwarded-Fro"}
+			}},
+			want: []string{"X-Forwarded-Fro"},
 		},
 		{
 			name: "routes that conflict",
