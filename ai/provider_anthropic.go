@@ -224,6 +224,9 @@ func (p *anthropicProvider) StreamText(ctx context.Context, req TextRequest) ite
 			model        = req.Model
 			usage        Usage
 			finishReason = FinishStop
+			// A later fallback block changes these, so they are yielded once the message ends.
+			replay    []map[string]any
+			toolCalls []ToolCall
 		)
 
 		for ev, sseErr := range httpclient.Events(res.Body) {
@@ -330,25 +333,27 @@ func (p *anthropicProvider) StreamText(ctx context.Context, req TextRequest) ite
 				if st == nil {
 					continue
 				}
-				if stringField(st.content, "type") == "tool_use" {
+				block := st.finish()
+				switch stringField(block, "type") {
+				case "tool_use":
 					rawArgs := strings.TrimSpace(st.inputJSON.String())
 					if rawArgs == "" {
 						rawArgs = "{}"
 					}
-					tc := ToolCall{
-						ID:        stringField(st.content, "id"),
-						Name:      stringField(st.content, "name"),
+					toolCalls = append(toolCalls, ToolCall{
+						ID:        stringField(block, "id"),
+						Name:      stringField(block, "name"),
 						Arguments: jsontext.Value(rawArgs),
-					}
-					if !yield(StreamChunk{Kind: ChunkToolCall, ToolCall: &tc}, nil) {
-						return
+					})
+				case "fallback":
+					replay = dropDeclinedAnthropicBlocks(replay)
+					toolCalls = nil
+					if m := stringField(mapField(block, "to"), "model"); m != "" {
+						model = m
 					}
 				}
-				if block := st.finish(); canSendBackToAnthropic(block) {
-					rb := anthropicReplayBlock(p.name, block)
-					if !yield(StreamChunk{Kind: ChunkReplayBlock, ReplayBlock: &rb}, nil) {
-						return
-					}
+				if canSendBackToAnthropic(block) {
+					replay = append(replay, block)
 				}
 				delete(blocks, idx)
 
@@ -368,6 +373,17 @@ func (p *anthropicProvider) StreamText(ctx context.Context, req TextRequest) ite
 			}
 		}
 
+		for _, block := range replay {
+			rb := anthropicReplayBlock(p.name, block)
+			if !yield(StreamChunk{Kind: ChunkReplayBlock, ReplayBlock: &rb}, nil) {
+				return
+			}
+		}
+		for _, tc := range toolCalls {
+			if !yield(StreamChunk{Kind: ChunkToolCall, ToolCall: &tc}, nil) {
+				return
+			}
+		}
 		uCopy := usage
 		if !yield(StreamChunk{Kind: ChunkUsage, Usage: &uCopy}, nil) {
 			return
@@ -422,6 +438,27 @@ func canSendBackToAnthropic(block map[string]any) bool {
 	}
 }
 
+// dropDeclinedAnthropicBlocks returns the blocks to keep when a fallback block
+// follows them, where one model declined and another continued its answer.
+// Anthropic wants the declining model's text and finished server tool calls sent
+// back, without its thinking or other tool calls.
+func dropDeclinedAnthropicBlocks(blocks []map[string]any) []map[string]any {
+	results := map[string]bool{}
+	for _, block := range blocks {
+		if id := stringField(block, "tool_use_id"); id != "" {
+			results[id] = true
+		}
+	}
+	return slices.DeleteFunc(blocks, func(block map[string]any) bool {
+		switch stringField(block, "type") {
+		case "tool_use", "thinking", "redacted_thinking", "connector_text":
+			return true
+		default:
+			return isAnthropicServerToolCall(block) && !results[stringField(block, "id")]
+		}
+	})
+}
+
 func parseAnthropicResponse(provider, fallbackModel string, parsed map[string]any, raw []byte) TextStep {
 	step := TextStep{
 		Provider:     provider,
@@ -436,14 +473,12 @@ func parseAnthropicResponse(provider, fallbackModel string, parsed map[string]an
 	}
 
 	var textBuf, reasonBuf strings.Builder
+	var replay []map[string]any
 	seenCitationURLs := map[string]bool{}
 	for _, item := range sliceField(parsed, "content") {
 		block, ok := item.(map[string]any)
 		if !ok {
 			continue
-		}
-		if canSendBackToAnthropic(block) {
-			step.ReplayBlocks = append(step.ReplayBlocks, anthropicReplayBlock(provider, block))
 		}
 		switch stringField(block, "type") {
 		case "text":
@@ -467,7 +502,16 @@ func parseAnthropicResponse(provider, fallbackModel string, parsed map[string]an
 				Name:      stringField(block, "name"),
 				Arguments: mustMarshalRaw(block["input"]),
 			})
+		case "fallback":
+			replay = dropDeclinedAnthropicBlocks(replay)
+			step.ToolCalls = nil
 		}
+		if canSendBackToAnthropic(block) {
+			replay = append(replay, block)
+		}
+	}
+	for _, block := range replay {
+		step.ReplayBlocks = append(step.ReplayBlocks, anthropicReplayBlock(provider, block))
 	}
 	step.Text = textBuf.String()
 	step.Reasoning = reasonBuf.String()
