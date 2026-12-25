@@ -606,6 +606,7 @@ func (q *Query) Get[T any](ctx context.Context) ([]T, error) {
 // be a pointer to a slice of structs or scalar values. GetInto panics if dst
 // is not a pointer to a slice.
 func (q *Query) GetInto(ctx context.Context, dst any) error {
+	checkSlicePointer(dst)
 	rows, source, err := q.query(ctx, statementHold)
 	if err != nil {
 		return err
@@ -630,6 +631,7 @@ func (q *Query) First[T any](ctx context.Context) (T, error) {
 // row into dst, which must be a pointer to a struct or scalar value. If no row
 // matches, FirstInto returns a [*NotFoundError], which maps to HTTP 404.
 func (q *Query) FirstInto(ctx context.Context, dst any) error {
+	checkRowPointer(dst, "scanning a row")
 	rows, source, err := q.Limit(1).query(ctx, statementHold)
 	if err != nil {
 		return err
@@ -694,12 +696,9 @@ func (q *Query) Sole[T any](ctx context.Context) (T, error) {
 // returns a [*NotFoundError] when no rows match, a [*MultipleRowsError] when
 // more than one row matches, and panics if dst is not a pointer.
 func (q *Query) SoleInto(ctx context.Context, dst any) error {
-	target := reflect.ValueOf(dst)
-	if target.Kind() != reflect.Pointer {
-		panic(fmt.Sprintf("db: Sole needs a pointer, but it was given %T", dst))
-	}
+	elem := checkRowPointer(dst, "Sole")
 
-	rows := reflect.New(reflect.SliceOf(target.Elem().Type()))
+	rows := reflect.New(reflect.SliceOf(elem.Type()))
 	if err := q.Limit(2).GetInto(ctx, rows.Interface()); err != nil {
 		return err
 	}
@@ -707,7 +706,7 @@ func (q *Query) SoleInto(ctx context.Context, dst any) error {
 	case 0:
 		return &NotFoundError{Table: q.table}
 	case 1:
-		target.Elem().Set(rows.Elem().Index(0))
+		elem.Set(rows.Elem().Index(0))
 		return nil
 	}
 
