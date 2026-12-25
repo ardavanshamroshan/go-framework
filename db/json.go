@@ -504,7 +504,7 @@ type jsonWrite struct {
 func (d Dialect) jsonWritten(value any) (string, []any, error) {
 	switch d {
 	case Postgres:
-		return jsonValue(value, "?", "to_jsonb(", ")")
+		return jsonValue(value, "?", "coalesce(to_jsonb(", "), 'null'::jsonb)")
 	case SQLite:
 		return jsonValue(value, "json(?)", "", "")
 	}
