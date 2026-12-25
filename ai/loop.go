@@ -968,6 +968,7 @@ func runProviderStep[T any](
 			ToolCalls:    raw.ToolCalls,
 			Citations:    raw.Citations,
 			Usage:        raw.Usage,
+			RawUsage:     raw.RawUsage,
 			FinishReason: raw.FinishReason,
 			ResponseID:   raw.ResponseID,
 			Duration:     dur,
@@ -1101,6 +1102,7 @@ func runStreamingCandidate[T any](
 		case ChunkUsage:
 			if chunk.Usage != nil {
 				step.Usage = *chunk.Usage
+				step.RawUsage = chunk.RawUsage
 			}
 		case ChunkFinish:
 			finished = true
