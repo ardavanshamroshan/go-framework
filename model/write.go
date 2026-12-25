@@ -291,18 +291,7 @@ func Save[T any](ctx context.Context, m *T) error {
 		}
 	}
 
-	if !dispatcher(ctx).HasListeners(ctx, Updated[T]{}) {
-		return updating(ctx, m, values, false, nil)
-	}
-
-	return db.Transaction(ctx, func(ctx context.Context) error {
-		before, err := Query[T]().Where(s.key.Column, "=", s.keyOf(v)).LockForUpdate().First(ctx)
-		if err != nil {
-			return err
-		}
-
-		return updating(ctx, m, values, false, &before)
-	})
+	return updatingStored(ctx, m, values, false)
 }
 
 // Update writes only the columns in values whose new value differs from m's
@@ -313,7 +302,9 @@ func Save[T any](ctx context.Context, m *T) error {
 //	err := model.Update(ctx, &post, db.Values{"title": form.Title, "views": db.Raw("views + 1")})
 //
 // If every entry in values matches m's current fields, Update runs no query,
-// skips hooks, and dispatches no event. Update returns an error if m has a
+// skips hooks, and dispatches no event. A value that shares a map, slice, or
+// pointer with m's field is always written, since changing it in place
+// changes the field too. Update returns an error if m has a
 // zero ID, or [*db.NotFoundError] if the row no longer exists. If *T
 // implements [UpdatingHook], Updating runs before the write, and Update
 // dispatches an [Updated] event afterward.
@@ -327,7 +318,7 @@ func Update[T any](ctx context.Context, m *T, values db.Values) error {
 		return err
 	}
 	resolved := s.expand(resolveValues(values))
-	dirty := s.dirty(v, resolved)
+	dirty, shared := s.dirty(v, resolved)
 	if len(dirty) == 0 {
 		return nil
 	}
@@ -339,6 +330,9 @@ func Update[T any](ctx context.Context, m *T, values db.Values) error {
 		}
 	}
 	values = s.touched(ctx, dirty)
+	if shared {
+		return updatingStored(ctx, m, values, true)
+	}
 	before := *m
 
 	return updating(ctx, m, values, true, &before)
@@ -394,6 +388,25 @@ func Decrement[T any](ctx context.Context, m *T, column string, by int64) error 
 
 func adding(ctx context.Context, column string, by int64) db.Expr {
 	return db.Raw(quote(db.From(ctx), column)+" + ?", by)
+}
+
+// updatingStored is updating for a model whose fields may no longer hold what
+// its row does. When an [Updated] event has listeners, it locks and reads the
+// row first, so the event's changes start from the stored values.
+func updatingStored[T any](ctx context.Context, m *T, values db.Values, named bool) error {
+	if !dispatcher(ctx).HasListeners(ctx, Updated[T]{}) {
+		return updating(ctx, m, values, named, nil)
+	}
+
+	return db.Transaction(ctx, func(ctx context.Context) error {
+		s := schemaOf[T]()
+		before, err := Query[T]().Where(s.key.Column, "=", s.keyOf(reflect.ValueOf(m).Elem())).LockForUpdate().First(ctx)
+		if err != nil {
+			return err
+		}
+
+		return updating(ctx, m, values, named, &before)
+	})
 }
 
 // updating writes values to the model's row, after its Updating hook when
