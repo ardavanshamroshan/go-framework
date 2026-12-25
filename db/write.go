@@ -496,7 +496,7 @@ func (q *Query) updateSQL(conn *DB, values Values, from *updateFrom) (string, []
 				if writes[path.column] == nil {
 					continue
 				}
-				sql, more, err := d.jsonDocument(read+path.column, writes[path.column])
+				sql, more, err := d.jsonDocument(read+path.column, 0, writes[path.column])
 				if err != nil {
 					return "", nil, err
 				}
