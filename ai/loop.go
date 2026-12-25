@@ -921,6 +921,7 @@ func runProviderStep[T any](
 			raw, callErr = runStreamingCandidate[T](stepCtx, reg, ps.Agent, invocationID, cand.provider, req, emit)
 		} else {
 			raw, callErr = runSyncCandidate(stepCtx, reg, ps.Agent, cand.provider, req)
+			raw.dropCutOffToolCalls()
 		}
 
 		endSpan(span, callErr,
@@ -1025,6 +1026,7 @@ func runStreamingCandidate[T any](
 		reasonStarted bool
 		emittedAny    bool
 		finished      bool
+		toolInputs    []*partialToolCall
 	)
 
 	for chunk, err := range seq {
@@ -1065,6 +1067,12 @@ func runStreamingCandidate[T any](
 			}
 		case ChunkToolCallDelta:
 			emittedAny = true
+			input := continuedToolCall(toolInputs, 0, false, chunk.CallID, chunk.ToolName)
+			if input == nil {
+				input = &partialToolCall{id: chunk.CallID, name: chunk.ToolName}
+				toolInputs = append(toolInputs, input)
+			}
+			input.args.WriteString(chunk.Delta)
 			if !emit(StreamEvent[T]{
 				Kind:         StreamEventToolInputDelta,
 				InvocationID: invocationID,
@@ -1075,19 +1083,8 @@ func runStreamingCandidate[T any](
 				return TextStep{}, ErrCancelled
 			}
 		case ChunkToolCall:
-			emittedAny = true
 			if chunk.ToolCall != nil {
-				tc := *chunk.ToolCall
-				step.ToolCalls = append(step.ToolCalls, tc)
-				if !emit(StreamEvent[T]{
-					Kind:         StreamEventToolCall,
-					InvocationID: invocationID,
-					CallID:       tc.ID,
-					ToolName:     tc.Name,
-					ToolCall:     &tc,
-				}) {
-					return TextStep{}, ErrCancelled
-				}
+				step.ToolCalls = append(step.ToolCalls, *chunk.ToolCall)
 			}
 		case ChunkCitation:
 			if chunk.Citation != nil {
@@ -1132,6 +1129,35 @@ func runStreamingCandidate[T any](
 	}
 	if textStarted {
 		emit(StreamEvent[T]{Kind: StreamEventTextEnd, InvocationID: invocationID})
+	}
+
+	// Clients may run a call as soon as they receive it, so wait for the finish reason.
+	step.dropCutOffToolCalls()
+	for _, tc := range step.ToolCalls {
+		if !emit(StreamEvent[T]{
+			Kind:         StreamEventToolCall,
+			InvocationID: invocationID,
+			CallID:       tc.ID,
+			ToolName:     tc.Name,
+			ToolCall:     &tc,
+		}) {
+			return TextStep{}, ErrCancelled
+		}
+	}
+	for _, input := range toolInputs {
+		if slices.ContainsFunc(step.ToolCalls, func(tc ToolCall) bool { return tc.ID == input.id }) {
+			continue
+		}
+		if !emit(StreamEvent[T]{
+			Kind:         StreamEventToolInputError,
+			InvocationID: invocationID,
+			CallID:       input.id,
+			ToolName:     input.name,
+			Data:         mustMarshalRaw(input.args.String()),
+			Error:        "This tool call was not executed because the reply was cut off.",
+		}) {
+			return TextStep{}, ErrCancelled
+		}
 	}
 
 	step.Text = textBuf.String()
