@@ -1,6 +1,7 @@
 package db
 
 import (
+	"cmp"
 	"encoding/json/v2"
 	"fmt"
 	"reflect"
@@ -19,6 +20,21 @@ type jsonPath struct {
 type jsonStep struct {
 	key   string
 	index int
+}
+
+// compareJSONSteps keeps object keys before array indexes, as in a path
+// literal, but orders indexes numerically so an update appends [9] before [10].
+func compareJSONSteps(a, b jsonStep) int {
+	switch {
+	case a.key == "" && b.key == "":
+		return cmp.Compare(a.index, b.index)
+	case a.key == "":
+		return 1
+	case b.key == "":
+		return -1
+	default:
+		return strings.Compare(a.key, b.key)
+	}
 }
 
 // parseColumn splits a name such as options->languages[0] into its column
