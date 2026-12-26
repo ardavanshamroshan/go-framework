@@ -65,7 +65,7 @@ func executeRun[T any](
 		autoApproved   = map[string]bool{}
 		conversationID = cfg.conversationID
 		isNewConv      bool
-		persistedCount int
+		historyLen     int
 		hasRunTools    bool
 		resumingState  *pausedApprovalState
 		deniedPaused   bool
@@ -98,7 +98,7 @@ func executeRun[T any](
 			conversationID = state.ConversationID
 		}
 		messages = cloneMessages(state.Messages)
-		persistedCount = len(messages)
+		historyLen = len(messages)
 		steps = slices.Clone(state.Steps)
 		totalUsage = state.Usage
 		for _, name := range state.AutoApproved {
@@ -120,7 +120,7 @@ func executeRun[T any](
 				return nil, err
 			}
 			messages = append(messages, loaded...)
-			persistedCount = len(messages)
+			historyLen = len(messages)
 			if hasNewPrompt && conversation.PendingState != nil {
 				messages = denyUnansweredCalls(messages)
 				deniedPaused = true
@@ -146,8 +146,21 @@ func executeRun[T any](
 		return nil, err
 	}
 
+	// Hooks may prune or extend the provider's context. Keep the messages
+	// to store separate so those edits cannot drop or duplicate a turn.
+	persist := cfg.remember && hasDatabaseScope(ctx)
+	var toSave []Message
+	if persist {
+		toSave = messages[historyLen:]
+	}
+	addMessages := func(added ...Message) {
+		messages = append(messages, added...)
+		if persist {
+			toSave = append(toSave, added...)
+		}
+	}
 	flushConversation := func(flushCtx context.Context, stepUsage Usage, status MessageStatus) error {
-		if !cfg.remember || !hasDatabaseScope(flushCtx) {
+		if !persist {
 			return nil
 		}
 		if isNewConv {
@@ -160,20 +173,20 @@ func executeRun[T any](
 			}
 			isNewConv = false
 		}
-		if len(messages) > persistedCount {
+		if len(toSave) > 0 {
 			if err := appendConversationMessages(
 				flushCtx,
 				conversationID,
 				cfg.owner,
 				cfg.agentName,
-				messages[persistedCount:],
+				toSave,
 				stepUsage,
 				cfg.meta,
 				status,
 			); err != nil {
 				return err
 			}
-			persistedCount = len(messages)
+			toSave = nil
 		}
 		return nil
 	}
@@ -336,7 +349,7 @@ func executeRun[T any](
 			}
 		}
 
-		messages = append(messages, ToolMessage(ordered...))
+		addMessages(ToolMessage(ordered...))
 		if cfg.resumeFromConv && conversationID != "" && hasDatabaseScope(ctx) {
 			if err := saveConversationPendingState(ctx, conversationID, nil); err != nil {
 				return nil, err
@@ -373,7 +386,7 @@ func executeRun[T any](
 			if err := resolveMessageAttachments(ctx, steered, reg.basePath); err != nil {
 				return nil, err
 			}
-			messages = append(messages, steered...)
+			addMessages(steered...)
 		}
 		if cfg.steeringFn != nil {
 			injected, err := cfg.steeringFn(ctx, stepNum)
@@ -384,7 +397,7 @@ func executeRun[T any](
 				if err := resolveMessageAttachments(ctx, injected, reg.basePath); err != nil {
 					return nil, err
 				}
-				messages = append(messages, injected...)
+				addMessages(injected...)
 			}
 		}
 
@@ -462,14 +475,11 @@ func executeRun[T any](
 			allCitations = append(allCitations, step.Citations...)
 		}
 
-		// Record assistant message (text, reasoning, replay blocks, tool calls).
-		assistantMsg := buildAssistantMessage(rawStep)
-		messages = append(messages, assistantMsg)
-
 		// If the model requested no tool calls, validate structured output (with
 		// single retry repair if invalid) and finish! A paused turn takes
 		// another step instead.
 		if len(step.ToolCalls) == 0 && step.FinishReason != FinishContinue {
+			addMessages(buildAssistantMessage(rawStep))
 			steps = append(steps, step)
 			for _, hook := range cfg.onStepFinish {
 				if err := hook(ctx, step); err != nil {
@@ -493,7 +503,7 @@ func executeRun[T any](
 					steps = append(steps, *repairedStep)
 					finalText = repairedStep.Text
 					lastResponseID = repairedStep.ResponseID
-					messages = append(messages, AssistantMessage(repairedStep.Text))
+					addMessages(AssistantMessage(repairedStep.Text))
 				}
 				outputVal = decoded
 			} else {
@@ -534,8 +544,8 @@ func executeRun[T any](
 		step.ToolCalls = resolvedCalls
 		allToolCalls = append(allToolCalls, resolvedCalls...)
 
-		// Update the assistant message's tool calls with any repaired versions.
-		messages[len(messages)-1] = buildAssistantMessageWithCalls(rawStep, resolvedCalls)
+		// Record the assistant message with any repaired tool calls.
+		addMessages(buildAssistantMessageWithCalls(rawStep, resolvedCalls))
 
 		// If any tool call is a Client (schema-only) tool, stop the loop and
 		// return the tool calls to the caller.
@@ -756,7 +766,7 @@ func executeRun[T any](
 		allToolResults = append(allToolResults, orderedResults...)
 		steps = append(steps, step)
 		if len(orderedResults) > 0 {
-			messages = append(messages, ToolMessage(orderedResults...))
+			addMessages(ToolMessage(orderedResults...))
 		}
 
 		if err := flushConversation(ctx, step.Usage, MessageStatusCompleted); err != nil {
