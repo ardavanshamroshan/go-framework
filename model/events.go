@@ -57,24 +57,27 @@ type Deleted[T any] struct {
 }
 
 // dirty returns the entries of values that would change the model that v
-// holds: a [db.Expr], a key of a JSON column, a column without a field,
-// which the write's check rejects, and a value its field doesn't hold. A
-// value that shares its field's memory is dirty too, since a change made
-// through it already shows in the field, and dirty reports whether it found
-// one.
-func (s *schema) dirty(v reflect.Value, values db.Values) (dirty db.Values, shared bool) {
+// holds. Expressions, JSON paths and unknown columns are always included.
+// A value that shares its field's memory is dirty too, since changing it in
+// place also changes the field.
+//
+// needsStored reports whether an Updated event needs the previous row.
+// An expression operates on the stored value, which may have changed since
+// the model was read, and a shared value may already have changed in place.
+func (s *schema) dirty(v reflect.Value, values db.Values) (dirty db.Values, needsStored bool) {
 	dirty = db.Values{}
 	for column, value := range values {
 		f, ok := s.lookup(column)
 		if _, expr := value.(db.Expr); expr || !ok || !holds(f.Value(v), value) {
 			dirty[column] = value
+			needsStored = needsStored || expr
 		} else if assigned, err := assignedTo(f.Value(v), value); err == nil && sharesMemory(f.Value(v), assigned) {
 			dirty[column] = value
-			shared = true
+			needsStored = true
 		}
 	}
 
-	return dirty, shared
+	return dirty, needsStored
 }
 
 // assignedTo returns what the field would hold once assign set it to value.

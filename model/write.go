@@ -307,7 +307,9 @@ func Save[T any](ctx context.Context, m *T) error {
 // changes the field too. Update returns an error if m has a
 // zero ID, or [*db.NotFoundError] if the row no longer exists. If *T
 // implements [UpdatingHook], Updating runs before the write, and Update
-// dispatches an [Updated] event afterward.
+// dispatches an [Updated] event afterward. For expressions and values that
+// share memory with m, Update locks and reads the row before writing when
+// the event has listeners, as [Save] does.
 //
 // If ctx's transaction or savepoint rolls back, the fields that Update wrote go
 // back to the values they had before it.
@@ -318,7 +320,7 @@ func Update[T any](ctx context.Context, m *T, values db.Values) error {
 		return err
 	}
 	resolved := s.expand(resolveValues(values))
-	dirty, shared := s.dirty(v, resolved)
+	dirty, needsStored := s.dirty(v, resolved)
 	if len(dirty) == 0 {
 		return nil
 	}
@@ -330,7 +332,7 @@ func Update[T any](ctx context.Context, m *T, values db.Values) error {
 		}
 	}
 	values = s.touched(ctx, dirty)
-	if shared {
+	if needsStored {
 		return updatingStored(ctx, m, values, true)
 	}
 	before := *m

@@ -802,6 +802,44 @@ func TestModelWritesSyncTheIndex(t *testing.T) {
 	})
 }
 
+type viewedPost struct {
+	ID    int64
+	Title string `search:"text"`
+	Views int64  `search:"filterable"`
+}
+
+func (viewedPost) TableName() string { return "searchtest_posts" }
+
+func TestCounterUpdatesSyncTheIndexFromAStaleModel(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
+		client := laraveltest.New(t, laravel.Options{Config: cfg, Drivers: drivers, Searchable: []any{viewedPost{}}})
+		index := newMemory(t, client)
+		ctx := client.Context()
+		_, _, posts := seed(t, ctx)
+		original, err := model.Find[viewedPost](ctx, posts[0].ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stale := original
+		check := func(want int64) {
+			t.Helper()
+			docs := index.Documents[viewedPost]()
+			if len(docs) != 1 || docs[0]["views"] != want {
+				t.Fatalf("indexed documents = %v, want one post with %d views", docs, want)
+			}
+		}
+
+		if err := model.Increment(ctx, &original, "views", 1); err != nil {
+			t.Fatal(err)
+		}
+		check(1)
+		if err := model.Decrement(ctx, &stale, "views", 1); err != nil {
+			t.Fatal(err)
+		}
+		check(0)
+	})
+}
+
 func TestUpdatesSyncOnlyWhenTheyChangeWhatTheIndexHolds(t *testing.T) {
 	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
 		client := newClient(t, cfg)

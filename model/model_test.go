@@ -659,6 +659,35 @@ func TestUpdateWritesAgainAfterARollback(t *testing.T) {
 	})
 }
 
+func TestUpdatedReportsStoredValuesForExpressionsOnAStaleModel(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		var heard []string
+		ctx := listening(conn.Context(t.Context()), &heard)
+		post := find(t, conn, "hello")
+		stale := post
+
+		if err := model.Decrement(ctx, &post, "votes", 1); err != nil {
+			t.Fatal(err)
+		}
+		// The increment restores the value the stale copy already holds.
+		if err := model.Increment(ctx, &stale, "votes", 1); err != nil {
+			t.Fatal(err)
+		}
+		if err := model.Update(ctx, &post, db.Values{"votes": db.Raw("votes + ?", 2)}); err != nil {
+			t.Fatal(err)
+		}
+
+		want := []string{
+			"updated Hello: votes 12→11",
+			"updated Hello: votes 11→12",
+			"updated Hello: votes 12→14",
+		}
+		if diff := cmp.Diff(want, heard); diff != "" {
+			t.Errorf("heard (-want +got):\n%s", diff)
+		}
+	})
+}
+
 func TestIncrementAddsInTheDatabase(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
 		ctx := conn.Context(t.Context())
