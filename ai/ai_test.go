@@ -529,6 +529,75 @@ func TestConversationPersistenceOwnershipAndResume(t *testing.T) {
 	}
 }
 
+func TestPruningMessagesStillStoresTheReply(t *testing.T) {
+	for _, mode := range []string{"Run", "Stream"} {
+		t.Run(mode, func(t *testing.T) {
+			client := newDBTestClient(t)
+			ctx := client.Context()
+			owner := ai.OwnerFor("alice")
+			fake := aitest.New(client).PreventStrayPrompts()
+			fake.Respond(aitest.Text("Shipped"), aitest.Text("Tomorrow"))
+
+			first, err := ai.Prompt("Where is my order?").ForUser(owner).Run(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			next := ai.Prompt("When will it arrive?").Continue(first.ConversationID, owner).
+				PrepareStep(func(_ context.Context, step *ai.PendingStep) error {
+					step.Messages = ai.PruneMessages(step.Messages, ai.PruneOptions{KeepLastMessages: 1})
+					return nil
+				})
+			var reply *ai.Response[string]
+			if mode == "Stream" {
+				reply, err = next.Stream(ctx).Finish()
+			} else {
+				reply, err = next.Run(ctx)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := fake.Requests()[1].Request.Messages; len(got) != 1 || got[0].Text() != "When will it arrive?" {
+				t.Fatalf("provider received %+v, want only the second question", got)
+			}
+			saved, err := ai.Conversations().Messages(ctx, first.ConversationID, owner)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(saved) != 4 || saved[3].Role != ai.RoleAssistant || saved[3].Text() != "Tomorrow" || reply.Text != "Tomorrow" {
+				t.Fatalf("returned %q, stored %+v, want both questions and replies", reply.Text, saved)
+			}
+		})
+	}
+}
+
+func TestStepContextDoesNotDuplicateStoredMessages(t *testing.T) {
+	client := newDBTestClient(t)
+	ctx := client.Context()
+	fake := aitest.New(client).PreventStrayPrompts()
+	fake.Respond(aitest.Text("Tomorrow"))
+	steering := ai.NewSteering()
+	steering.Push("Use the updated address")
+	res, err := ai.Prompt("When will it arrive?").Remember().Steering(steering).
+		OnStepStart(func(_ context.Context, step *ai.PendingStep) error {
+			step.Messages = append([]ai.Message{ai.SystemMessage("Be brief")}, step.Messages...)
+			return nil
+		}).Run(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := ai.Conversations().Messages(ctx, res.ConversationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var texts []string
+	for _, msg := range saved {
+		texts = append(texts, msg.Text())
+	}
+	if want := []string{"When will it arrive?", "Use the updated address", "Tomorrow"}; !slices.Equal(texts, want) {
+		t.Errorf("stored %q, want %q", texts, want)
+	}
+}
+
 func TestNewMessageDeniesToolCallsWaitingForApproval(t *testing.T) {
 	client := newDBTestClient(t)
 	fake := aitest.New(client).PreventStrayPrompts()
