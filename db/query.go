@@ -750,7 +750,8 @@ func (q *Query) WhereBetween(column string, low, high any) *Query {
 }
 
 // WhereColumn filters rows by comparing two columns using operator, such as
-// WhereColumn("updated_at", ">", "created_at").
+// WhereColumn("updated_at", ">", "created_at"). Two JSON paths compare
+// numerically when both hold numbers.
 func (q *Query) WhereColumn(first, operator, second string) *Query {
 	op, err := checkOperator(operator)
 	if err != nil {
@@ -759,6 +760,9 @@ func (q *Query) WhereColumn(first, operator, second string) *Query {
 
 	return q.add("and", func(conn *DB) (Expr, error) {
 		d := conn.dialect
+		if d != SQLite && op != "like" && op != "not like" && strings.Contains(first, "->") && strings.Contains(second, "->") {
+			return d.compareJSONPaths(first, op, second)
+		}
 		left, err := d.column(first)
 		if err != nil {
 			return Expr{}, err

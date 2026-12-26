@@ -159,6 +159,47 @@ func pathLiteral(steps []jsonStep) string {
 	return sb.String()
 }
 
+// compareJSONPaths compares two JSON numbers by value. For all other pairs
+// keep the usual text comparison, including SQL NULL for missing and null keys.
+func (d Dialect) compareJSONPaths(first, op, second string) (Expr, error) {
+	left, err := parseColumn(first)
+	if err != nil {
+		return Expr{}, err
+	}
+	right, err := parseColumn(second)
+	if err != nil {
+		return Expr{}, err
+	}
+
+	a, aNumber := d.jsonNumber(left)
+	b, bNumber := d.jsonNumber(right)
+	compare := func(x, y string) string { return x + " " + op + " " + y }
+	numeric := compare(a, b)
+	if d == MariaDB {
+		// MariaDB extracts text. Doubles cover large and small exponents, but
+		// can round adjacent integers to the same value. Break ties with a
+		// decimal when the values fit its 35 integer digits.
+		x, y := "cast("+a+" as double)", "cast("+b+" as double)"
+		numeric = "(case when " + x + " = " + y + " and abs(" + x + ") < 1e35 then " +
+			compare("cast("+a+" as decimal(65,30))", "cast("+b+" as decimal(65,30))") +
+			" else " + compare(x, y) + " end)"
+	}
+
+	return Expr{SQL: "(case when " + aNumber + " and " + bNumber + " then " + numeric +
+		" else " + compare(d.jsonText(left), d.jsonText(right)) + " end)"}, nil
+}
+
+// jsonNumber returns the JSON value at path and the condition that it is a number.
+func (d Dialect) jsonNumber(path jsonPath) (string, string) {
+	if d == Postgres {
+		value := d.jsonb(path)
+		return value, "jsonb_typeof(" + value + ") = 'number'"
+	}
+
+	value := "json_extract(" + d.document(path) + ")"
+	return value, "json_type(" + value + ") in ('INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL')"
+}
+
 // compared returns the SQL that reads a column for a comparison with
 // values, and the function that binds each value. A JSON path compares
 // numbers and booleans as JSON on PostgreSQL, whose ->> reads text, and

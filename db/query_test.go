@@ -420,6 +420,49 @@ func TestJSONPathsReadCompareAndWriteDocuments(t *testing.T) {
 	})
 }
 
+func TestWhereColumnComparesJSONNumbersNumerically(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		create(t, conn, "dbtest_shipments", func(table *db.Blueprint) {
+			table.ID()
+			table.JSON("totals")
+			table.String("status")
+		})
+		shipments := db.Table("dbtest_shipments").On(conn)
+		err := shipments.Insert(ctx,
+			db.Values{"id": 1, "totals": `{"received":900,"expected":1000}`, "status": "pending"},
+			db.Values{"id": 2, "totals": `{"received":1000,"expected":900}`, "status": "pending"},
+			db.Values{"id": 3, "totals": `{"received":10,"expected":10.0}`, "status": "pending"},
+			db.Values{"id": 4, "totals": `{"received":-1.5,"expected":-2}`, "status": "pending"},
+			db.Values{"id": 5, "totals": `{"received":"900","expected":"1000"}`, "status": "pending"},
+			db.Values{"id": 6, "totals": `{"received":null,"expected":1}`, "status": "pending"},
+			db.Values{"id": 7, "totals": `{"received":1}`, "status": "pending"},
+			db.Values{"id": 8, "totals": `{"received":9007199254740992,"expected":9007199254740993}`, "status": "pending"},
+			db.Values{"id": 9, "totals": `{"received":0,"expected":1e-40}`, "status": "pending"},
+			db.Values{"id": 10, "totals": `{"received":1e100,"expected":9e99}`, "status": "pending"},
+			db.Values{"id": 11, "totals": `{"received":9,"expected":18446744073709551615}`, "status": "pending"},
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// Numeric strings still compare as text. Read back the stored status
+		// because the affected row count alone can hide a wrong comparison.
+		n, err := shipments.WhereColumn("totals->received", ">=", "totals->expected").
+			Update(ctx, db.Values{"status": "complete"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := shipments.WhereEq("status", "complete").OrderBy("id").Pluck[int64](ctx, "id")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := []int64{2, 3, 4, 5, 10}; n != int64(len(want)) || !slices.Equal(got, want) {
+			t.Errorf("affected %d, completed IDs %v, want %v", n, got, want)
+		}
+	})
+}
+
 func TestWritingANullExpressionAtAJSONPathKeepsTheDocument(t *testing.T) {
 	eachDatabase(t, func(t *testing.T, conn *db.DB) {
 		ctx := conn.Context(t.Context())
