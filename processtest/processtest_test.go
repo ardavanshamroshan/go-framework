@@ -276,6 +276,23 @@ func TestFakedOutputArrivesALineAtATime(t *testing.T) {
 	}
 }
 
+func TestWithoutChunkBufferKeepsFakedOutputInTheResult(t *testing.T) {
+	client := deployer(t)
+	processtest.New(client).Respond("export", processtest.Result{Output: "row\n", ErrorOutput: "warning\n"})
+
+	running, err := process.WithoutChunkBuffer().Start(client.Context(), "export")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if running.WaitUntil(t.Context(), func(string) bool { return true }) {
+		t.Error("WaitUntil matched faked output without a chunk buffer")
+	}
+	res, err := running.Wait()
+	if err != nil || res.Output != "row\n" || res.ErrorOutput != "warning\n" {
+		t.Errorf("got %+v, %v", res, err)
+	}
+}
+
 func TestFailedAssertionsListWhatRan(t *testing.T) {
 	r := &recorder{TB: t}
 	client := deployer(r)

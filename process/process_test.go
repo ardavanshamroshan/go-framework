@@ -275,6 +275,43 @@ func TestWritersReceiveOutputAsItsWritten(t *testing.T) {
 	}
 }
 
+func TestWithoutChunkBufferStillStreamsToWriters(t *testing.T) {
+	var out, errOut bytes.Buffer
+	running, err := runner(t).Stdout(&out).Stderr(&errOut).Quietly().WithoutChunkBuffer().
+		StartShell(t.Context(), "echo exported; echo warning >&2; exit 3")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := running.Wait()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != "exported\n" || errOut.String() != "warning\n" {
+		t.Errorf("the writers got %q and %q", out.String(), errOut.String())
+	}
+	if res.ExitCode != 3 || res.Output != "" || res.ErrorOutput != "" {
+		t.Errorf("got %+v", res)
+	}
+	for chunk := range running.Chunks(t.Context()) {
+		t.Fatalf("retained chunk %q", chunk)
+	}
+}
+
+func TestWithoutChunkBufferDoesntWaitForOutput(t *testing.T) {
+	running, err := runner(t).WithoutChunkBuffer().Start(t.Context(), "sleep", "30")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer running.Stop(0)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	if running.WaitUntil(ctx, func(string) bool { return true }) || ctx.Err() != nil {
+		t.Error("WaitUntil should return false immediately without a chunk buffer")
+	}
+}
+
 type failingWriter struct{}
 
 func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("disk full") }

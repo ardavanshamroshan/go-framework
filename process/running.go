@@ -126,7 +126,8 @@ func (r *Running) Signal(sig os.Signal) error {
 // Chunks loop or [Running.WaitUntil] call left off. Each chunk contains
 // whatever bytes the process wrote in a single read, which may be part of a
 // line or multiple lines. Unread chunks remain buffered in memory until the
-// Running handle is discarded.
+// Running handle is discarded. With [Runner.WithoutChunkBuffer], the
+// iterator ends immediately.
 func (r *Running) Chunks(ctx context.Context) iter.Seq[string] {
 	return func(yield func(string) bool) {
 		for ctx.Err() == nil {
@@ -153,7 +154,8 @@ func (r *Running) Chunks(ctx context.Context) iter.Seq[string] {
 // true, such as waiting for a dev server to log that it is ready. It returns
 // false if the process closes its output or ctx is canceled before a match is
 // found. Because match inspects one chunk at a time, text split across chunk
-// boundaries does not match.
+// boundaries does not match. With [Runner.WithoutChunkBuffer], WaitUntil
+// returns false immediately.
 func (r *Running) WaitUntil(ctx context.Context, match func(chunk string) bool) bool {
 	for chunk := range r.Chunks(ctx) {
 		if match(chunk) {
@@ -168,7 +170,11 @@ func (r *Runner) start(ctx context.Context, cmd *Command, waitable bool) (*Runni
 	if ctx.Err() != nil {
 		return nil, ended(cmd, cause.Of(ctx))
 	}
-	out := &output{quietly: r.quietly, writers: [2]io.Writer{r.stdout, r.stderr}, keep: waitable}
+	out := &output{
+		quietly: r.quietly,
+		writers: [2]io.Writer{r.stdout, r.stderr},
+		keep:    waitable && !r.discardChunks,
+	}
 	running := &Running{cmd: cmd, output: out, ensureSuccessful: r.ensureSuccessful, done: make(chan struct{})}
 	if fake, ok := r.fake.Get(); ok {
 		return running, running.replay(fake)

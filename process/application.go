@@ -100,6 +100,12 @@ func Quietly() *Runner {
 	return application().Quietly()
 }
 
+// WithoutChunkBuffer returns an application-scoped [Runner] configured with
+// [Runner.WithoutChunkBuffer].
+func WithoutChunkBuffer() *Runner {
+	return application().WithoutChunkBuffer()
+}
+
 // EnsureSuccessful returns an application-scoped [Runner] configured with
 // [Runner.EnsureSuccessful].
 func EnsureSuccessful() *Runner {

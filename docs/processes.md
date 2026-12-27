@@ -254,6 +254,26 @@ res, err := importing.Wait()
 
 `Chunks` yields what the process wrote to standard output and standard error since it started, and a second loop picks up where the first one stopped. A chunk is whatever the process wrote at once, and may hold part of a line or several lines, so split the text on line breaks yourself when you need whole lines.
 
+By default, `Start` and `StartShell` keep unread chunks in memory even when you call `Quietly`. If you only need to stream output to a writer, combine `Quietly` with `WithoutChunkBuffer`. For example, you can start the [database dump](#process-output) above and do other work while it runs:
+
+```go
+running, err := process.Stdout(dump).
+	Quietly().
+	WithoutChunkBuffer().
+	Timeout(0).
+	EnsureSuccessful().
+	Start(ctx, "pg_dump", "forge")
+if err != nil {
+	return err
+}
+
+// Do other work while the dump runs...
+
+_, err = running.Wait()
+```
+
+With `WithoutChunkBuffer`, `Chunks` ends immediately and `WaitUntil` returns `false`. The `Stdout` and `Stderr` writers still receive the output. If you omit `Quietly`, the result also contains the output.
+
 <a name="waiting-for-output"></a>
 ### Waiting for output
 
