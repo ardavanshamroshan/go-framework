@@ -13,7 +13,7 @@ const (
 )
 
 // output collects what a process writes, passes it to the runner's
-// writers, and keeps the chunks that [Running.WaitUntil] hasn't read.
+// writers, and optionally keeps unread chunks for [Running.Chunks].
 type output struct {
 	quietly bool
 	writers [2]io.Writer
@@ -63,9 +63,9 @@ func (o *output) replay(out, errOut string) {
 	}
 }
 
-// next takes the oldest chunk that [Running.WaitUntil] hasn't read. When
-// there's none yet, it returns a channel that's closed once one arrives,
-// or nil once the output has ended.
+// next takes the oldest unread chunk. When there's none yet, it returns a
+// channel that's closed once one arrives, or nil if buffering is disabled
+// or the output has ended.
 func (o *output) next() (chunk string, ok bool, arrived <-chan struct{}) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -76,7 +76,7 @@ func (o *output) next() (chunk string, ok bool, arrived <-chan struct{}) {
 		o.chunks = o.chunks[1:]
 		return chunk, true, nil
 	}
-	if o.closed {
+	if !o.keep || o.closed {
 		return "", false, nil
 	}
 	if o.arrived == nil {

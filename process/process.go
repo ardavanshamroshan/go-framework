@@ -74,6 +74,7 @@ type Runner struct {
 	isolated         bool
 	input            string
 	stdout, stderr   io.Writer
+	discardChunks    bool
 	quietly          bool
 	ensureSuccessful bool
 }
@@ -207,12 +208,20 @@ func (r *Runner) Stderr(w io.Writer) *Runner {
 	return r.with(func(r *Runner) { r.stderr = w })
 }
 
-// Quietly returns a [Runner] that discards buffered output from the returned
-// [Result] so high-volume processes do not accumulate output in memory.
-// Streaming writers set with [Runner.Stdout] and [Runner.Stderr], as well as
-// [Running.Chunks] and [Running.WaitUntil], still receive the output.
+// Quietly returns a [Runner] that leaves output out of the [Result].
+// [Runner.Stdout] and [Runner.Stderr] still receive the output. Started
+// processes still buffer unread chunks unless [Runner.WithoutChunkBuffer]
+// is also enabled.
 func (r *Runner) Quietly() *Runner {
 	return r.with(func(r *Runner) { r.quietly = true })
+}
+
+// WithoutChunkBuffer returns a [Runner] that skips buffering unread output
+// from [Runner.Start] and [Runner.StartShell]. [Running.Chunks] ends immediately
+// and [Running.WaitUntil] returns false. Writers and [Result] still receive
+// the output. Combine with [Runner.Quietly] to stream only to writers.
+func (r *Runner) WithoutChunkBuffer() *Runner {
+	return r.with(func(r *Runner) { r.discardChunks = true })
 }
 
 // EnsureSuccessful returns a [Runner] that fails with an [*ExitError] whenever
