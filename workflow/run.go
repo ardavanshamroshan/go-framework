@@ -712,7 +712,13 @@ func (r *Run) wait(kind Kind, name, token string, number int, timed bool, timeou
 		r.record(entry)
 	}
 
-	value, ok, err := r.store.Wait(r, r.id, r.lease, token, number)
+	// A worker may advance after both the deadline and the reply. Let the
+	// store compare the numbered value's arrival with the original deadline.
+	var ctx context.Context = r
+	if !entry.WakeAt.IsZero() {
+		ctx = context.WithValue(ctx, waitDeadlineKey{}, entry.WakeAt)
+	}
+	value, ok, err := r.store.Wait(ctx, r.id, r.lease, token, number)
 	if owned, isOwned := errors.AsType[*TokenOwnedError](err); isOwned {
 		return "", false, r.end(broken, fmt.Errorf("the workflow %s waits for the token `%s`, which the unfinished run %s owns: give each run its own token, such as one with the record's ID", r.workflow, token, owned.Owner))
 	}

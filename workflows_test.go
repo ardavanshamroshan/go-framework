@@ -257,6 +257,73 @@ func TestAWaitTimesOutAfterItsTimeout(t *testing.T) {
 	}
 }
 
+// quoteFlow gives a quote one hour to arrive. With an inbox a late quote
+// should still be available in the second round.
+type quoteFlow struct {
+	Inbox bool `json:"inbox"`
+}
+
+const quoteToken workflow.Token[string] = "quote.42"
+
+func (f quoteFlow) Handle(run *workflow.Run) (string, error) {
+	if !f.Inbox {
+		quote, ok, err := run.WaitWithin(quoteToken, time.Hour)
+		if !ok {
+			return "expired", err
+		}
+		return quote, err
+	}
+
+	inbox := run.Inbox(quoteToken)
+	for _, round := range []string{"first", "second"} {
+		quote, ok, err := inbox.NextWithin(time.Hour)
+		if err != nil {
+			return "", err
+		}
+		if ok {
+			return round + ":" + quote, nil
+		}
+	}
+	return "expired", nil
+}
+
+func TestWorkflowWaitsUseTheTimeTheReplyArrived(t *testing.T) {
+	check := func(t *testing.T, client *laraveltest.Client) {
+		client.FreezeSecond()
+		ctx := client.Context()
+		store := workflow.From(ctx).Store()
+		for _, test := range []struct {
+			inbox  bool
+			minute int
+			want   string
+		}{
+			{false, 59, "42"},
+			{false, 60, "42"},
+			{false, 61, "expired"},
+			{true, 59, "first:42"},
+			{true, 60, "first:42"},
+			{true, 61, "second:42"},
+		} {
+			run := workflowtest.Start(client, quoteFlow{Inbox: test.inbox}).AssertWaitingFor(quoteToken)
+			client.Travel(time.Duration(test.minute) * time.Minute)
+			// Deliver the reply without advancing the run until minute 62.
+			owner, due, err := store.Resume(ctx, string(quoteToken), `"42"`)
+			if err != nil || owner != run.ID() || !due {
+				t.Fatalf("Resume returned %v, %v, %v", owner, due, err)
+			}
+			client.Travel(time.Duration(62-test.minute) * time.Minute)
+			run.Advance().AssertCompletedWith(test.want)
+		}
+	}
+
+	t.Run("memory", func(t *testing.T) {
+		check(t, workflowClient(t, quoteFlow{}))
+	})
+	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
+		check(t, laraveltest.New(t, databaseWorkflows(t, cfg, conn, quoteFlow{})))
+	})
+}
+
 func TestAResumeBeforeTheWaitIsKeptOnlyForARunThatClaimedTheToken(t *testing.T) {
 	client := workflowClient(t, approvalFlow{})
 	ctx := client.Context()
