@@ -755,6 +755,36 @@ func TestSQSRegionOverridesOnlyTheQueueRegion(t *testing.T) {
 	}
 }
 
+func TestSESRegionOverridesOnlyTheMailRegion(t *testing.T) {
+	cfg := config.FromEnv(config.NewEnv(map[string]string{
+		"AWS_BUCKET":         "reports",
+		"AWS_DEFAULT_REGION": "us-east-1",
+		"SES_REGION":         "eu-west-1",
+		"SQS_REGION":         "us-west-2",
+	}))
+
+	if got := cfg.Mail.SES.Region; got != "eu-west-1" {
+		t.Errorf("SES region = %q, want eu-west-1", got)
+	}
+	if got := cfg.Filesystems.Disks["s3"].(config.S3Disk).Region; got != "us-east-1" {
+		t.Errorf("S3 region = %q, want us-east-1", got)
+	}
+	if got := cfg.Queue.Connections["sqs"].SQS.Region; got != "us-west-2" {
+		t.Errorf("SQS region = %q, want us-west-2", got)
+	}
+}
+
+func TestEmptySESRegionUsesTheDefaultAWSRegion(t *testing.T) {
+	cfg := config.FromEnv(config.NewEnv(map[string]string{
+		"AWS_DEFAULT_REGION": "eu-central-1",
+		"SES_REGION":         "",
+	}))
+
+	if got := cfg.Mail.SES.Region; got != "eu-central-1" {
+		t.Errorf("SES region = %q, want eu-central-1", got)
+	}
+}
+
 func TestTelnyxKeyWinsOverTelnyxAPIKey(t *testing.T) {
 	cfg := config.FromEnv(config.NewEnv(map[string]string{"TELNYX_KEY": "KEY_LARAVEL", "TELNYX_API_KEY": "KEY_SDK"}))
 

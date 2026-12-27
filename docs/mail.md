@@ -108,13 +108,16 @@ A Resend template supplies the body, so the first message has no `View`, `HTML`,
 <a name="amazon-ses"></a>
 ### Amazon SES
 
-To send through Amazon SES, select the `ses` mailer and name your region with `AWS_DEFAULT_REGION`. `SES_CONFIGURATION_SET` is optional, and sends every email with that configuration set:
+To send through Amazon SES, select the `ses` mailer. If you send email from a different region than your other AWS services, set `SES_REGION`. You may also set `SES_CONFIGURATION_SET` to apply a configuration set to every email.
 
 ```ini
 MAIL_MAILER=ses
 AWS_DEFAULT_REGION=us-east-1
+SES_REGION=eu-west-1
 SES_CONFIGURATION_SET=transactional
 ```
+
+If `SES_REGION` is empty or unset, the mailer uses `AWS_DEFAULT_REGION`. If both are empty, it uses the [region AWS finds](filesystem.md#aws-credentials).
 
 The `ses` mailer reads `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_SESSION_TOKEN`. Without them, it finds credentials as an [S3 disk](filesystem.md#aws-credentials) does, including the profile that `AWS_PROFILE` names, or a server's IAM role on an EC2 instance, an ECS task, or an EKS pod. SES sends only from addresses and domains that you've verified with it.
 
