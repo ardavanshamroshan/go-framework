@@ -537,7 +537,7 @@ func executeRun[T any](
 				outputVal = assignStringOutput[T](finalText)
 			}
 
-			messages = append(messages, buildAssistantMessage(rawStep, rawStep.ToolCalls))
+			messages = append(messages, buildAssistantMessage(rawStep, finalText, rawStep.ToolCalls))
 			if outcome.Action.stop {
 				stoppedBy = StoppedMiddleware
 			} else {
@@ -570,7 +570,7 @@ func executeRun[T any](
 		}
 		step.ToolCalls = resolvedCalls
 		allToolCalls = append(allToolCalls, resolvedCalls...)
-		messages = append(messages, buildAssistantMessage(rawStep, resolvedCalls))
+		messages = append(messages, buildAssistantMessage(rawStep, step.Text, resolvedCalls))
 
 		if hasClientCall {
 			steps = append(steps, step)
@@ -1598,16 +1598,20 @@ func executeLocalTools[T any](
 	return nil
 }
 
-func buildAssistantMessage(raw TextStep, calls []ToolCall) Message {
+func buildAssistantMessage(raw TextStep, text string, calls []ToolCall) Message {
 	var parts []ContentPart
 	for _, rb := range raw.ReplayBlocks {
+		// A provider replay must not restore text that step middleware replaced.
+		if text != raw.Text && (rb.Kind == "model_output" || rb.Kind == "text") {
+			continue
+		}
 		parts = append(parts, ReplayPart(rb))
 	}
 	if raw.Reasoning != "" {
 		parts = append(parts, ReasoningPart(raw.Reasoning))
 	}
-	if raw.Text != "" {
-		parts = append(parts, TextPart(raw.Text))
+	if text != "" {
+		parts = append(parts, TextPart(text))
 	}
 	for _, tc := range calls {
 		parts = append(parts, ToolCallPart(tc))

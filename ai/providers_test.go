@@ -1290,6 +1290,48 @@ func TestPromptsFailOverWhenAProviderTimesOut(t *testing.T) {
 	}
 }
 
+func TestGeminiReplaysTheTextEditedByStepMiddleware(t *testing.T) {
+	var body struct {
+		Input []map[string]any `json:"input"`
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.UnmarshalRead(r.Body, &body); err != nil {
+			t.Error(err)
+		}
+		fmt.Fprint(w, `{"status":"completed","steps":[
+			{"type":"thought","signature":"sig"},
+			{"type":"model_output","content":[{"type":"text","text":"Original"}]}
+		]}`)
+	}))
+	defer srv.Close()
+
+	ctx := newDBTestClient(t).Context()
+	provider := ai.Gemini("key").BaseURL(srv.URL)
+	edit := ai.Middleware{Step: func(ctx context.Context, step *ai.PendingStep, next ai.NextStep) (ai.StepOutcome, error) {
+		outcome, err := next(ctx, step)
+		outcome.Step.Text = "Edited"
+		return outcome, err
+	}}
+	first, err := ai.Prompt("First").Provider(provider).Remember().Use(edit).Run(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ai.Prompt("Second").Provider(provider).Continue(first.ConversationID).Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	var want []map[string]any
+	if err := json.Unmarshal([]byte(`[
+		{"type":"thought","signature":"sig"},
+		{"type":"model_output","content":[{"type":"text","text":"Edited"}]}
+	]`), &want); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Input) != 4 || !reflect.DeepEqual(body.Input[1:3], want) {
+		t.Fatalf("unexpected Gemini input: %v", body.Input)
+	}
+}
+
 func TestGeminiReplaysAssistantStepsWithRepairedToolCalls(t *testing.T) {
 	var body struct {
 		Input []map[string]any `json:"input"`
