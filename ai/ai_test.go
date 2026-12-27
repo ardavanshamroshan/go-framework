@@ -607,6 +607,71 @@ func TestConversationPersistenceOwnershipAndResume(t *testing.T) {
 	}
 }
 
+func TestConversationKeepsTheReplyFromStepMiddleware(t *testing.T) {
+	const answer = "Pickup is at noon."
+
+	for _, mode := range []string{"Run", "Stream"} {
+		for _, source := range []string{"cached", "edited"} {
+			t.Run(mode+"/"+source, func(t *testing.T) {
+				client := newDBTestClient(t)
+				ctx := client.Context()
+				owner := ai.OwnerFor("alice")
+				fake := aitest.New(client).PreventStrayPrompts()
+				if source == "edited" {
+					fake.Respond(aitest.Text("Pickup: 12:00"))
+				}
+				fake.Respond(aitest.Text("Done"))
+
+				middleware := ai.Middleware{Step: func(ctx context.Context, step *ai.PendingStep, next ai.NextStep) (ai.StepOutcome, error) {
+					if source == "cached" {
+						return ai.StepOutcome{Step: ai.Step{Number: 1, Text: answer, FinishReason: ai.FinishStop}}, nil
+					}
+					outcome, err := next(ctx, step)
+					outcome.Step.Text = answer
+					return outcome, err
+				}}
+				run := func(p ai.Pending[string]) *ai.Response[string] {
+					t.Helper()
+					var res *ai.Response[string]
+					var err error
+					if mode == "Stream" {
+						res, err = p.Stream(ctx).Finish()
+					} else {
+						res, err = p.Run(ctx)
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+					return res
+				}
+
+				reply := run(ai.Prompt("When can I collect my order?").ForUser(owner).Use(middleware))
+				saved, err := ai.Conversations().Messages(ctx, reply.ConversationID, owner)
+				if err != nil {
+					t.Fatal(err)
+				}
+				run(ai.Prompt("Repeat that time").Continue(reply.ConversationID, owner))
+				requests := fake.Requests()
+				wantCalls := 2
+				if source == "cached" {
+					wantCalls = 1
+				}
+				if len(requests) != wantCalls {
+					t.Fatalf("got %d provider requests, want %d", len(requests), wantCalls)
+				}
+				replayed := requests[len(requests)-1].Request.Messages
+				if len(reply.Messages) != 2 || len(saved) != 2 || len(replayed) != 3 {
+					t.Fatalf("got %d response, %d stored and %d replayed messages", len(reply.Messages), len(saved), len(replayed))
+				}
+				if reply.Text != answer || reply.Messages[1].Text() != answer || saved[1].Text() != answer || replayed[1].Text() != answer {
+					t.Errorf("returned %q, history %q, stored %q, replayed %q, want %q throughout",
+						reply.Text, reply.Messages[1].Text(), saved[1].Text(), replayed[1].Text(), answer)
+				}
+			})
+		}
+	}
+}
+
 func TestPruningStepMessagesPreservesConversationHistory(t *testing.T) {
 	client := newDBTestClient(t)
 	ctx := client.Context()
