@@ -473,7 +473,11 @@ func (s *DatabaseStore) Wait(ctx context.Context, id RunID, lease Lease, token s
 		return "", false, err
 	}
 
-	values, err := s.kept(id, token).Where("number", "=", number).Pluck[string](ctx, "value")
+	q := s.kept(id, token).Where("number", "=", number)
+	if deadline := WaitDeadline(ctx); !deadline.IsZero() {
+		q = q.Where("created_at", "<=", deadline)
+	}
+	values, err := q.Pluck[string](ctx, "value")
 	if err != nil {
 		return "", false, err
 	}

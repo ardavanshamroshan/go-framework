@@ -67,7 +67,8 @@ type Store interface {
 	// a [*TokenOwnedError]. A run that gets its value no longer waits for the
 	// token, but still owns it. A run waits for one value of a token at a
 	// time, so a later Wait for the same token replaces the number it waits
-	// for.
+	// for. If [WaitDeadline] is set, a value received after it must be
+	// treated as absent and kept for a later inbox read.
 	Wait(ctx context.Context, id RunID, lease Lease, token string, number int) (value string, ok bool, err error)
 	// StopWaiting notes that the run no longer waits for token, because its
 	// wait timed out. The run still owns the token. It returns [ErrLeaseLost],
@@ -127,6 +128,16 @@ type Store interface {
 	// Prune deletes the runs that finished before before, with their
 	// entries and values, and returns how many runs it deleted.
 	Prune(ctx context.Context, before time.Time) (int64, error)
+}
+
+type waitDeadlineKey struct{}
+
+// WaitDeadline returns the latest arrival time accepted by [Store.Wait],
+// or the zero time for an untimed wait. It uses the workflow's clock and
+// does not cancel the context when the deadline passes.
+func WaitDeadline(ctx context.Context) time.Time {
+	deadline, _ := ctx.Value(waitDeadlineKey{}).(time.Time)
+	return deadline
 }
 
 // TokenOwnedError reports that a run can't claim a token, because another

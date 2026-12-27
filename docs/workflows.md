@@ -691,6 +691,8 @@ if !decided {
 }
 ```
 
+A reply that arrives by the deadline counts even when a busy worker picks it up later. If it arrives after the deadline, the wait times out. For an [inbox](#inboxes), the next read can still receive that reply.
+
 To inspect the run waiting for a token before resuming it (for example, to read its attributes), call `workflow.WaitingFor`. It reports `false` when no run is currently waiting for the token, including a run that has [claimed](#early-resumes) the token but has not reached its wait yet:
 
 ```go
@@ -1141,7 +1143,9 @@ func (s *Store) Wait(
 	token string,
 	number int,
 ) (string, bool, error) {
-	// Claim the token, record the wait, or return a value while lease is active...
+	// Claim the token and check the numbered value while the lease is active.
+	// If workflow.WaitDeadline(ctx) is nonzero, leave any value received
+	// after that time for a later inbox read.
 	return "", false, nil
 }
 
@@ -1159,7 +1163,8 @@ func (s *Store) Resume(
 	ctx context.Context,
 	token, value string,
 ) (workflow.RunID, bool, error) {
-	// Queue the value for the token's owner, or ignore if unowned...
+	// Store the value with its own arrival time from date.Now(ctx).
+	// Ignore it if the token has no owner.
 	return "", false, nil
 }
 

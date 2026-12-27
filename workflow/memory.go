@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"go.laravel.com/internal/scope"
 )
 
 // MemoryStore is an in-memory [Store] intended for tests and local
@@ -23,7 +25,7 @@ type MemoryStore struct {
 	owners map[string]owner
 	// values are the values each run keeps for each of its tokens, in the
 	// order they arrived.
-	values map[keptKey][]string
+	values map[keptKey][]resumeValue
 	// unique are the keys that unfinished runs hold.
 	unique map[string]RunID
 }
@@ -42,6 +44,11 @@ type owner struct {
 	number int
 }
 
+type resumeValue struct {
+	value     string
+	arrivedAt time.Time
+}
+
 type keptKey struct {
 	run   RunID
 	token string
@@ -52,7 +59,7 @@ func NewMemoryStore() *MemoryStore {
 	return &MemoryStore{
 		runs:   map[RunID]*kept{},
 		owners: map[string]owner{},
-		values: map[keptKey][]string{},
+		values: map[keptKey][]resumeValue{},
 		unique: map[string]RunID{},
 	}
 }
@@ -84,7 +91,7 @@ func (s *MemoryStore) releaseTokens(id RunID) {
 }
 
 func (s *MemoryStore) forgetValues(id RunID) {
-	maps.DeleteFunc(s.values, func(k keptKey, _ []string) bool { return k.run == id })
+	maps.DeleteFunc(s.values, func(k keptKey, _ []resumeValue) bool { return k.run == id })
 }
 
 // finish gives up the run's unique key and tokens, and forgets its data and
@@ -180,7 +187,7 @@ func (s *MemoryStore) Record(_ context.Context, id RunID, lease Lease, entry Ent
 }
 
 // Wait implements [Store.Wait].
-func (s *MemoryStore) Wait(_ context.Context, id RunID, lease Lease, token string, number int) (string, bool, error) {
+func (s *MemoryStore) Wait(ctx context.Context, id RunID, lease Lease, token string, number int) (string, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -192,8 +199,11 @@ func (s *MemoryStore) Wait(_ context.Context, id RunID, lease Lease, token strin
 	}
 	values := s.values[keptKey{id, token}]
 	if number >= 1 && number <= len(values) {
-		s.owners[token] = owner{run: id}
-		return values[number-1], true, nil
+		v := values[number-1]
+		if deadline := WaitDeadline(ctx); deadline.IsZero() || !v.arrivedAt.After(deadline) {
+			s.owners[token] = owner{run: id}
+			return v.value, true, nil
+		}
 	}
 	s.owners[token] = owner{run: id, number: number}
 
@@ -216,7 +226,7 @@ func (s *MemoryStore) StopWaiting(_ context.Context, id RunID, lease Lease, toke
 }
 
 // Resume implements [Store.Resume].
-func (s *MemoryStore) Resume(_ context.Context, token, value string) (RunID, bool, error) {
+func (s *MemoryStore) Resume(ctx context.Context, token, value string) (RunID, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -225,7 +235,7 @@ func (s *MemoryStore) Resume(_ context.Context, token, value string) (RunID, boo
 		return "", false, nil
 	}
 	key := keptKey{o.run, token}
-	s.values[key] = append(s.values[key], value)
+	s.values[key] = append(s.values[key], resumeValue{value: value, arrivedAt: scope.Now(ctx)})
 
 	return o.run, o.number > 0 && o.number <= len(s.values[key]), nil
 }
